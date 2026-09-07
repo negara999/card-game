@@ -680,6 +680,154 @@ function buildHeadSection() {
   });
 
   wrap.appendChild(row);
+  wrap.appendChild(buildWinnersSection());
+  return wrap;
+}
+
+/* ── Poker hand evaluation: rank each player's hole cards + the Blank Cards
+     (treated as the shared board) to find the best hand and order winners. ── */
+const RANK_VALUE = {};
+RANKS.forEach(r => { RANK_VALUE[r] = r === 'A' ? 14 : (r === 'J' ? 11 : r === 'Q' ? 12 : r === 'K' ? 13 : parseInt(r, 10)); });
+
+const HAND_NAMES = [
+  'High Card', 'Pair', 'Two Pair', 'Three of a Kind', 'Straight',
+  'Flush', 'Full House', 'Four of a Kind', 'Straight Flush',
+];
+
+function isRealCardId(id) {
+  return !id.startsWith('BLANK|') && !id.startsWith('JOKER|') && !id.startsWith('SPLIT|') && !id.startsWith('BLACK|');
+}
+
+function getPlayerHoleCards(i) {
+  return Object.entries(assignments)
+    .filter(([id, idx]) => idx === i && isRealCardId(id))
+    .map(([id]) => parseId(id));
+}
+
+function getBoardCards() {
+  return headSlots.filter(Boolean).map(parseId);
+}
+
+/* Evaluate one hand of up to 5 cards; returns { category, tiebreakers }. */
+function evaluateCombo(cards) {
+  const values = cards.map(c => RANK_VALUE[c.rank]);
+  const suits  = cards.map(c => c.suit);
+
+  const countMap = new Map();
+  values.forEach(v => countMap.set(v, (countMap.get(v) || 0) + 1));
+  const countsArr = [...countMap.entries()].sort((a, b) => b[1] - a[1] || b[0] - a[0]);
+
+  const isFlush = cards.length === 5 && suits.every(s => s === suits[0]);
+
+  const uniqueVals = [...new Set(values)].sort((a, b) => b - a);
+  let isStraight = false, straightHigh = null;
+  if (cards.length === 5 && uniqueVals.length === 5) {
+    if (uniqueVals[0] - uniqueVals[4] === 4) {
+      isStraight = true; straightHigh = uniqueVals[0];
+    } else if (uniqueVals[0] === 14 && uniqueVals[1] === 5 && uniqueVals[2] === 4 && uniqueVals[3] === 3 && uniqueVals[4] === 2) {
+      isStraight = true; straightHigh = 5; // wheel: A-2-3-4-5
+    }
+  }
+
+  const descValues = [...values].sort((a, b) => b - a);
+  const kickersFor = excluded => descValues.filter(v => !excluded.includes(v));
+
+  if (isStraight && isFlush) return { category: 8, tiebreakers: [straightHigh] };
+  if (countsArr[0][1] === 4) return { category: 7, tiebreakers: [countsArr[0][0], ...kickersFor([countsArr[0][0]])] };
+  if (countsArr[0][1] === 3 && countsArr[1] && countsArr[1][1] >= 2) return { category: 6, tiebreakers: [countsArr[0][0], countsArr[1][0]] };
+  if (isFlush) return { category: 5, tiebreakers: descValues };
+  if (isStraight) return { category: 4, tiebreakers: [straightHigh] };
+  if (countsArr[0][1] === 3) return { category: 3, tiebreakers: [countsArr[0][0], ...kickersFor([countsArr[0][0]])] };
+  if (countsArr[0][1] === 2 && countsArr[1] && countsArr[1][1] === 2) {
+    const pairVals = [countsArr[0][0], countsArr[1][0]].sort((a, b) => b - a);
+    return { category: 2, tiebreakers: [...pairVals, ...kickersFor(pairVals)] };
+  }
+  if (countsArr[0][1] === 2) return { category: 1, tiebreakers: [countsArr[0][0], ...kickersFor([countsArr[0][0]])] };
+  return { category: 0, tiebreakers: descValues };
+}
+
+function compareHands(a, b) {
+  if (a.category !== b.category) return a.category - b.category;
+  for (let i = 0; i < Math.max(a.tiebreakers.length, b.tiebreakers.length); i++) {
+    const diff = (a.tiebreakers[i] || 0) - (b.tiebreakers[i] || 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
+function combinations(arr, k) {
+  const results = [];
+  const combo = [];
+  (function pick(start) {
+    if (combo.length === k) { results.push([...combo]); return; }
+    for (let i = start; i < arr.length; i++) {
+      combo.push(arr[i]);
+      pick(i + 1);
+      combo.pop();
+    }
+  })(0);
+  return results;
+}
+
+function bestHandForCards(cards) {
+  if (cards.length === 0) return null;
+  if (cards.length <= 5) return evaluateCombo(cards);
+  let best = null;
+  combinations(cards, 5).forEach(combo => {
+    const hand = evaluateCombo(combo);
+    if (!best || compareHands(hand, best) > 0) best = hand;
+  });
+  return best;
+}
+
+function computeWinners() {
+  const board = getBoardCards();
+  const results = [];
+  for (let i = 0; i < labelCount; i++) {
+    if (foldedLabels.has(i)) continue;
+    const hole = getPlayerHoleCards(i);
+    if (hole.length === 0) continue;
+    const best = bestHandForCards([...hole, ...board]);
+    if (best) results.push({ index: i, best });
+  }
+  results.sort((a, b) => compareHands(b.best, a.best));
+  return results;
+}
+
+function buildWinnersSection() {
+  const wrap = document.createElement('div');
+  wrap.className = 'winners-section';
+
+  const title = document.createElement('div');
+  title.className = 'panel-title winners-title';
+  title.textContent = 'Winner Order';
+  wrap.appendChild(title);
+
+  const results = computeWinners();
+  if (results.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'winners-empty';
+    empty.textContent = 'Assign at least one player a card to see results';
+    wrap.appendChild(empty);
+    return wrap;
+  }
+
+  const list = document.createElement('ol');
+  list.className = 'winners-list';
+
+  let rank = 1;
+  results.forEach((entry, i) => {
+    if (i > 0 && compareHands(entry.best, results[i - 1].best) !== 0) rank = i + 1;
+    const name = (labelNames[entry.index] !== undefined && labelNames[entry.index] !== '')
+      ? labelNames[entry.index]
+      : `Player ${entry.index + 1}`;
+    const li = document.createElement('li');
+    li.className = `winner-item${rank === 1 ? ' winner-top' : ''}`;
+    li.innerHTML = `<span class="winner-rank">${rank}.</span> <span class="winner-name">${name}</span> <span class="winner-hand">${HAND_NAMES[entry.best.category]}</span>`;
+    list.appendChild(li);
+  });
+
+  wrap.appendChild(list);
   return wrap;
 }
 
