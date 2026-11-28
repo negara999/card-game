@@ -20,7 +20,7 @@ const PIP_LAYOUTS = {
 };
 
 const MIN = 2, MAX = 13;
-let labelCount   = 4;
+let labelCount   = 5;
 let nextLabel    = 0;
 let blankCounter = 0;
 

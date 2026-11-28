@@ -1,0 +1,161 @@
+device: mps
+fonts: 17 bases: 884
+params: 653041
+ep1 0/351 loss 3.962 19.55s/it
+ep1 50/351 loss 3.375 1.22s/it
+ep1 100/351 loss 3.330 1.11s/it
+ep1 150/351 loss 3.274 1.12s/it
+ep1 200/351 loss 3.165 1.12s/it
+ep1 250/351 loss 3.055 1.13s/it
+ep1 300/351 loss 2.944 1.04s/it
+ep1 350/351 loss 2.811 0.98s/it
+== epoch 1 done in 369s  val_rank+suit_acc=0.0807
+   saved best
+ep2 0/351 loss 1.862 1.57s/it
+ep2 50/351 loss 1.609 0.63s/it
+ep2 100/351 loss 1.475 0.64s/it
+ep2 150/351 loss 1.338 0.64s/it
+ep2 200/351 loss 1.225 0.66s/it
+ep2 250/351 loss 1.131 0.65s/it
+ep2 300/351 loss 1.047 0.65s/it
+ep2 350/351 loss 0.975 0.64s/it
+== epoch 2 done in 248s  val_rank+suit_acc=0.2725
+   saved best
+ep3 0/351 loss 0.564 1.44s/it
+ep3 50/351 loss 0.483 0.55s/it
+ep3 100/351 loss 0.426 0.58s/it
+ep3 150/351 loss 0.400 0.58s/it
+ep3 200/351 loss 0.383 0.59s/it
+ep3 250/351 loss 0.367 0.59s/it
+ep3 300/351 loss 0.361 0.59s/it
+ep3 350/351 loss 0.350 0.59s/it
+== epoch 3 done in 230s  val_rank+suit_acc=0.2590
+ep4 0/351 loss 0.312 1.55s/it
+ep4 50/351 loss 0.232 0.55s/it
+ep4 100/351 loss 0.228 0.57s/it
+ep4 150/351 loss 0.228 0.57s/it
+ep4 200/351 loss 0.228 0.58s/it
+ep4 250/351 loss 0.225 0.58s/it
+ep4 300/351 loss 0.222 0.58s/it
+ep4 350/351 loss 0.218 0.58s/it
+== epoch 4 done in 228s  val_rank+suit_acc=0.8762
+   saved best
+ep5 0/351 loss 0.168 1.57s/it
+ep5 50/351 loss 0.179 0.56s/it
+ep5 100/351 loss 0.174 0.59s/it
+ep5 150/351 loss 0.172 0.59s/it
+ep5 200/351 loss 0.171 0.60s/it
+ep5 250/351 loss 0.171 0.61s/it
+ep5 300/351 loss 0.168 0.61s/it
+ep5 350/351 loss 0.167 0.60s/it
+== epoch 5 done in 236s  val_rank+suit_acc=0.8742
+ep6 0/351 loss 0.134 1.53s/it
+ep6 50/351 loss 0.142 0.56s/it
+ep6 100/351 loss 0.149 0.59s/it
+ep6 150/351 loss 0.147 0.59s/it
+ep6 200/351 loss 0.146 0.60s/it
+ep6 250/351 loss 0.144 0.60s/it
+ep6 300/351 loss 0.145 0.60s/it
+ep6 350/351 loss 0.144 0.59s/it
+== epoch 6 done in 231s  val_rank+suit_acc=0.9305
+   saved best
+ep7 0/351 loss 0.123 1.52s/it
+ep7 50/351 loss 0.126 0.58s/it
+ep7 100/351 loss 0.122 0.59s/it
+ep7 150/351 loss 0.123 0.59s/it
+ep7 200/351 loss 0.124 0.59s/it
+ep7 250/351 loss 0.121 0.59s/it
+ep7 300/351 loss 0.123 0.60s/it
+ep7 350/351 loss 0.124 0.60s/it
+== epoch 7 done in 236s  val_rank+suit_acc=0.9490
+   saved best
+ep8 0/351 loss 0.092 1.66s/it
+ep8 50/351 loss 0.102 0.76s/it
+ep8 100/351 loss 0.108 0.88s/it
+ep8 150/351 loss 0.108 0.88s/it
+ep8 200/351 loss 0.107 0.85s/it
+ep8 250/351 loss 0.107 0.85s/it
+ep8 300/351 loss 0.107 0.86s/it
+ep8 350/351 loss 0.106 0.85s/it
+== epoch 8 done in 331s  val_rank+suit_acc=0.9595
+   saved best
+ep9 0/351 loss 0.046 2.22s/it
+ep9 50/351 loss 0.094 0.74s/it
+ep9 100/351 loss 0.094 0.76s/it
+ep9 150/351 loss 0.093 0.79s/it
+ep9 200/351 loss 0.092 0.81s/it
+ep9 250/351 loss 0.093 0.80s/it
+ep9 300/351 loss 0.093 0.81s/it
+ep9 350/351 loss 0.092 0.82s/it
+== epoch 9 done in 331s  val_rank+suit_acc=0.9633
+   saved best
+ep10 0/351 loss 0.065 2.98s/it
+ep10 50/351 loss 0.082 0.88s/it
+ep10 100/351 loss 0.078 0.87s/it
+ep10 150/351 loss 0.077 0.85s/it
+ep10 200/351 loss 0.077 0.85s/it
+ep10 250/351 loss 0.077 0.83s/it
+ep10 300/351 loss 0.078 0.83s/it
+ep10 350/351 loss 0.081 0.83s/it
+== epoch 10 done in 325s  val_rank+suit_acc=0.9630
+ep11 0/351 loss 0.080 1.41s/it
+ep11 50/351 loss 0.063 5.51s/it
+ep11 100/351 loss 0.064 46.70s/it
+ep11 150/351 loss 0.064 31.61s/it
+ep11 200/351 loss 0.065 24.01s/it
+ep11 250/351 loss 0.066 37.46s/it
+ep11 300/351 loss 0.066 63.97s/it
+ep11 350/351 loss 0.067 68.56s/it
+== epoch 11 done in 24089s  val_rank+suit_acc=0.9373
+ep12 0/351 loss 0.094 1.50s/it
+ep12 50/351 loss 0.064 0.36s/it
+ep12 100/351 loss 0.059 0.37s/it
+ep12 150/351 loss 0.058 0.37s/it
+ep12 200/351 loss 0.059 0.38s/it
+ep12 250/351 loss 0.059 0.38s/it
+ep12 300/351 loss 0.059 0.38s/it
+ep12 350/351 loss 0.058 0.39s/it
+== epoch 12 done in 163s  val_rank+suit_acc=0.9658
+   saved best
+ep13 0/351 loss 0.063 1.68s/it
+ep13 50/351 loss 0.058 0.44s/it
+ep13 100/351 loss 0.054 0.43s/it
+ep13 150/351 loss 0.053 0.43s/it
+ep13 200/351 loss 0.051 0.42s/it
+ep13 250/351 loss 0.051 0.42s/it
+ep13 300/351 loss 0.051 0.42s/it
+ep13 350/351 loss 0.050 0.43s/it
+== epoch 13 done in 183s  val_rank+suit_acc=0.9675
+   saved best
+ep14 0/351 loss 0.028 3.25s/it
+ep14 50/351 loss 0.044 0.83s/it
+ep14 100/351 loss 0.042 0.66s/it
+ep14 150/351 loss 0.042 0.58s/it
+ep14 200/351 loss 0.043 0.55s/it
+ep14 250/351 loss 0.043 0.55s/it
+ep14 300/351 loss 0.043 0.62s/it
+ep14 350/351 loss 0.043 0.62s/it
+== epoch 14 done in 243s  val_rank+suit_acc=0.9675
+   saved best
+ep15 0/351 loss 0.046 1.62s/it
+ep15 50/351 loss 0.035 0.45s/it
+ep15 100/351 loss 0.038 0.46s/it
+ep15 150/351 loss 0.038 0.46s/it
+ep15 200/351 loss 0.039 0.47s/it
+ep15 250/351 loss 0.039 0.49s/it
+ep15 300/351 loss 0.039 0.49s/it
+ep15 350/351 loss 0.039 0.50s/it
+== epoch 15 done in 199s  val_rank+suit_acc=0.9693
+   saved best
+ep16 0/351 loss 0.067 1.51s/it
+ep16 50/351 loss 0.039 0.46s/it
+ep16 100/351 loss 0.040 0.46s/it
+ep16 150/351 loss 0.039 0.46s/it
+ep16 200/351 loss 0.039 0.47s/it
+ep16 250/351 loss 0.038 0.47s/it
+ep16 300/351 loss 0.038 0.47s/it
+ep16 350/351 loss 0.037 0.47s/it
+== epoch 16 done in 189s  val_rank+suit_acc=0.9692
+/Users/negara999/Desktop/Card game/ml/train.py:136: DeprecationWarning: You are using the legacy TorchScript-based ONNX export. Starting in PyTorch 2.9, the new torch.export-based ONNX exporter will be the default. To switch now, set dynamo=True in torch.onnx.export. This new exporter supports features like exporting LLMs with DynamicCache. We encourage you to try it and share feedback to help improve the experience. Learn more about the new export logic: https://pytorch.org/docs/stable/onnx_dynamo.html. For exporting control flow: https://pytorch.org/tutorials/beginner/onnx/export_control_flow_model_to_onnx_tutorial.html.
+  torch.onnx.export(
+exported /Users/negara999/Desktop/Card game/models/cardnet.onnx 2553 KB

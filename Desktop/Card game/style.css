@@ -980,3 +980,79 @@ header h1 {
   line-height: 1;
 }
 .mini-card:hover .rm { display: flex; }
+
+/* ── Camera card scanner ── */
+.scan-btn { font-size: 0.85rem; }
+
+#scanner-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background: rgba(0,0,0,0.85);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+#scanner-overlay[hidden] { display: none; }
+
+.scanner-box {
+  width: 100%;
+  max-width: 720px;
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: #1a1a2e;
+  border: 1px solid #2a2a4a;
+  border-radius: 10px;
+  padding: 10px;
+}
+
+.scanner-view {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  aspect-ratio: 16 / 9;
+  background: #000;
+  border-radius: 6px;
+  overflow: hidden;
+}
+@media (orientation: portrait) {
+  .scanner-view { aspect-ratio: 3 / 4; }
+}
+.scanner-view video,
+.scanner-view canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.scanner-info { display: flex; flex-direction: column; gap: 6px; }
+#scanner-msg { font-size: 0.85rem; color: #ccc; min-height: 1.2em; }
+#scanner-added {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  min-height: 28px;
+}
+.scan-chip {
+  flex-shrink: 0;
+  background: #fff;
+  border-radius: 4px;
+  padding: 3px 8px;
+  font-weight: bold;
+  font-size: 0.9rem;
+}
+.scan-chip.suit-spade   { color: #111; }
+.scan-chip.suit-heart,
+.scan-chip.suit-diamond { color: #c0392b; }
+.scan-chip.suit-club    { color: #111; background: #f5d76e; }
+.scan-chip.skipped,
+.scan-chip.undone { opacity: 0.45; }
+.scan-chip.undone { text-decoration: line-through; }
+
+.scanner-actions { display: flex; gap: 8px; justify-content: flex-end; }
+.scanner-actions .preset-btn { padding: 8px 14px; font-size: 0.9rem; }

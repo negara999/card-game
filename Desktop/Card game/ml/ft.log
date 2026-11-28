@@ -1,0 +1,41 @@
+device: mps
+real bases: 26  (skipped 26)
+ft ep1 0/187 loss 3.941 4.52s/it
+ft ep1 40/187 loss 2.355 0.35s/it
+ft ep1 80/187 loss 1.677 0.32s/it
+ft ep1 120/187 loss 1.412 0.31s/it
+ft ep1 160/187 loss 1.265 0.31s/it
+== ft epoch 1 val_synth_acc=0.9570
+ft ep2 0/187 loss 0.495 1.10s/it
+ft ep2 40/187 loss 0.734 0.31s/it
+ft ep2 80/187 loss 0.709 0.32s/it
+ft ep2 120/187 loss 0.695 0.32s/it
+ft ep2 160/187 loss 0.673 0.31s/it
+== ft epoch 2 val_synth_acc=0.9533
+ft ep3 0/187 loss 0.575 1.18s/it
+ft ep3 40/187 loss 0.548 0.34s/it
+ft ep3 80/187 loss 0.542 0.33s/it
+ft ep3 120/187 loss 0.526 0.33s/it
+ft ep3 160/187 loss 0.519 0.33s/it
+== ft epoch 3 val_synth_acc=0.9520
+ft ep4 0/187 loss 0.336 1.16s/it
+ft ep4 40/187 loss 0.441 0.35s/it
+ft ep4 80/187 loss 0.440 0.34s/it
+ft ep4 120/187 loss 0.427 0.33s/it
+ft ep4 160/187 loss 0.419 0.34s/it
+== ft epoch 4 val_synth_acc=0.9510
+ft ep5 0/187 loss 0.405 1.16s/it
+ft ep5 40/187 loss 0.377 0.37s/it
+ft ep5 80/187 loss 0.365 0.36s/it
+ft ep5 120/187 loss 0.353 0.37s/it
+ft ep5 160/187 loss 0.347 0.37s/it
+== ft epoch 5 val_synth_acc=0.9550
+ft ep6 0/187 loss 0.318 1.26s/it
+ft ep6 40/187 loss 0.281 0.39s/it
+ft ep6 80/187 loss 0.291 0.39s/it
+ft ep6 120/187 loss 0.289 0.38s/it
+ft ep6 160/187 loss 0.290 0.39s/it
+== ft epoch 6 val_synth_acc=0.9530
+/Users/negara999/Desktop/Card game/ml/finetune.py:147: DeprecationWarning: You are using the legacy TorchScript-based ONNX export. Starting in PyTorch 2.9, the new torch.export-based ONNX exporter will be the default. To switch now, set dynamo=True in torch.onnx.export. This new exporter supports features like exporting LLMs with DynamicCache. We encourage you to try it and share feedback to help improve the experience. Learn more about the new export logic: https://pytorch.org/docs/stable/onnx_dynamo.html. For exporting control flow: https://pytorch.org/tutorials/beginner/onnx/export_control_flow_model_to_onnx_tutorial.html.
+  torch.onnx.export(model, dummy, onnx_path, input_names=["input"],
+exported /Users/negara999/Desktop/Card game/models/cardnet.onnx 2553 KB

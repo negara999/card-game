@@ -1,0 +1,11 @@
+real train/val: 78 26
+ep1 0/187 loss 4.767 8.09s/it
+ep1 60/187 loss 2.331 1.17s/it
+ep1 120/187 loss 2.168 1.53s/it
+ep1 180/187 loss 2.084 1.54s/it
+== ep1 REAL val acc=0.077
+ep2 0/187 loss 1.995 5.45s/it
+ep2 60/187 loss 1.788 2.11s/it
+ep2 120/187 loss 1.708 1.87s/it
+/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/multiprocessing/resource_tracker.py:216: UserWarning: resource_tracker: There appear to be 20 leaked semaphore objects to clean up at shutdown
+  warnings.warn('resource_tracker: There appear to be %d '

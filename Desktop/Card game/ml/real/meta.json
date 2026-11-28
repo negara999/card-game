@@ -1,0 +1,308 @@
+[
+ {
+  "file": "/Users/negara999/Desktop/Card game/ml/real/v2_0242_AS.png",
+  "rank": "A",
+  "suit": "S",
+  "frame": 242
+ },
+ {
+  "file": "/Users/negara999/Desktop/Card game/ml/real/v2_0263_AH.png",
+  "rank": "A",
+  "suit": "H",
+  "frame": 263
+ },
+ {
+  "file": "/Users/negara999/Desktop/Card game/ml/real/v2_0286_AC.png",
+  "rank": "A",
+  "suit": "C",
+  "frame": 286
+ },
+ {
+  "file": "/Users/negara999/Desktop/Card game/ml/real/v2_0301_KH.png",
+  "rank": "K",
+  "suit": "H",
+  "frame": 301
+ },
+ {
+  "file": "/Users/negara999/Desktop/Card game/ml/real/v2_0311_KC.png",
+  "rank": "K",
+  "suit": "C",
+  "frame": 311
+ },
+ {
+  "file": "/Users/negara999/Desktop/Card game/ml/real/v2_0322_KS.png",
+  "rank": "K",
+  "suit": "S",
+  "frame": 322
+ },
+ {
+  "file": "/Users/negara999/Desktop/Card game/ml/real/v2_0334_KD.png",
+  "rank": "K",
+  "suit": "D",
+  "frame": 334
+ },
+ {
+  "file": "/Users/negara999/Desktop/Card game/ml/real/v2_0343_QD.png",
+  "rank": "Q",
+  "suit": "D",
+  "frame": 343
+ },
+ {
+  "file": "/Users/negara999/Desktop/Card game/ml/real/v2_0345_QC.png",
+  "rank": "Q",
+  "suit": "C",
+  "frame": 345
+ },
+ {
+  "file": "/Users/negara999/Desktop/Card game/ml/real/v2_0349_QS.png",
+  "rank": "Q",
+  "suit": "S",
+  "frame": 349
+ },
+ {
+  "file": "/Users/negara999/Desktop/Card game/ml/real/v2_0374_QH.png",
+  "rank": "Q",
+  "suit": "H",
+  "frame": 374
+ },
+ {
+  "file": "/Users/negara999/Desktop/Card game/ml/real/v2_0386_JD.png",
+  "rank": "J",
+  "suit": "D",
+  "frame": 386
+ },
+ {
+  "file": "/Users/negara999/Desktop/Card game/ml/real/v2_0407_JC.png",
+  "rank": "J",
+  "suit": "C",
+  "frame": 407
+ },
+ {
+  "file": "/Users/negara999/Desktop/Card game/ml/real/v2_0429_JS.png",
+  "rank": "J",
+  "suit": "S",
+  "frame": 429
+ },
+ {
+  "file": "/Users/negara999/Desktop/Card game/ml/real/v2_0445_JH.png",
+  "rank": "J",
+  "suit": "H",
+  "frame": 445
+ },
+ {
+  "file": "/Users/negara999/Desktop/Card game/ml/real/v2_0457_TD.png",
+  "rank": "T",
+  "suit": "D",
+  "frame": 457
+ },
+ {
+  "file": "/Users/negara999/Desktop/Card game/ml/real/v2_0467_TC.png",
+  "rank": "T",
+  "suit": "C",
+  "frame": 467
+ },
+ {
+  "file": "/Users/negara999/Desktop/Card game/ml/real/v2_0479_TS.png",
+  "rank": "T",
+  "suit": "S",
+  "frame": 479
+ },
+ {
+  "file": "/Users/negara999/Desktop/Card game/ml/real/v2_0496_TH.png",
+  "rank": "T",
+  "suit": "H",
+  "frame": 496
+ },
+ {
+  "file": "/Users/negara999/Desktop/Card game/ml/real/v2_0504_9S.png",
+  "rank": "9",
+  "suit": "S",
+  "frame": 504
+ },
+ {
+  "file": "/Users/negara999/Desktop/Card game/ml/real/v2_0510_9C.png",
+  "rank": "9",
+  "suit": "C",
+  "frame": 510
+ },
+ {
+  "file": "/Users/negara999/Desktop/Card game/ml/real/v2_0516_9H.png",
+  "rank": "9",
+  "suit": "H",
+  "frame": 516
+ },
+ {
+  "file": "/Users/negara999/Desktop/Card game/ml/real/v2_0528_9D.png",
+  "rank": "9",
+  "suit": "D",
+  "frame": 528
+ },
+ {
+  "file": "/Users/negara999/Desktop/Card game/ml/real/v2_0530_8D.png",
+  "rank": "8",
+  "suit": "D",
+  "frame": 530
+ },
+ {
+  "file": "/Users/negara999/Desktop/Card game/ml/real/v2_0530_8S.png",
+  "rank": "8",
+  "suit": "S",
+  "frame": 530
+ },
+ {
+  "file": "/Users/negara999/Desktop/Card game/ml/real/v2_0538_8C.png",
+  "rank": "8",
+  "suit": "C",
+  "frame": 538
+ },
+ {
+  "file": "/Users/negara999/Desktop/Card game/ml/real/v2_0556_8H.png",
+  "rank": "8",
+  "suit": "H",
+  "frame": 556
+ },
+ {
+  "file": "/Users/negara999/Desktop/Card game/ml/real/v2_0576_7D.png",
+  "rank": "7",
+  "suit": "D",
+  "frame": 576
+ },
+ {
+  "file": "/Users/negara999/Desktop/Card game/ml/real/v2_0590_7C.png",
+  "rank": "7",
+  "suit": "C",
+  "frame": 590
+ },
+ {
+  "file": "/Users/negara999/Desktop/Card game/ml/real/v2_0598_7S.png",
+  "rank": "7",
+  "suit": "S",
+  "frame": 598
+ },
+ {
+  "file": "/Users/negara999/Desktop/Card game/ml/real/v2_0602_7H.png",
+  "rank": "7",
+  "suit": "H",
+  "frame": 602
+ },
+ {
+  "file": "/Users/negara999/Desktop/Card game/ml/real/v2_0624_6D.png",
+  "rank": "6",
+  "suit": "D",
+  "frame": 624
+ },
+ {
+  "file": "/Users/negara999/Desktop/Card game/ml/real/v2_0630_6C.png",
+  "rank": "6",
+  "suit": "C",
+  "frame": 630
+ },
+ {
+  "file": "/Users/negara999/Desktop/Card game/ml/real/v2_0646_6S.png",
+  "rank": "6",
+  "suit": "S",
+  "frame": 646
+ },
+ {
+  "file": "/Users/negara999/Desktop/Card game/ml/real/v2_0654_6H.png",
+  "rank": "6",
+  "suit": "H",
+  "frame": 654
+ },
+ {
+  "file": "/Users/negara999/Desktop/Card game/ml/real/v2_0668_5D.png",
+  "rank": "5",
+  "suit": "D",
+  "frame": 668
+ },
+ {
+  "file": "/Users/negara999/Desktop/Card game/ml/real/v2_0693_5C.png",
+  "rank": "5",
+  "suit": "C",
+  "frame": 693
+ },
+ {
+  "file": "/Users/negara999/Desktop/Card game/ml/real/v2_0708_5S.png",
+  "rank": "5",
+  "suit": "S",
+  "frame": 708
+ },
+ {
+  "file": "/Users/negara999/Desktop/Card game/ml/real/v2_0719_5H.png",
+  "rank": "5",
+  "suit": "H",
+  "frame": 719
+ },
+ {
+  "file": "/Users/negara999/Desktop/Card game/ml/real/v2_0752_4D.png",
+  "rank": "4",
+  "suit": "D",
+  "frame": 752
+ },
+ {
+  "file": "/Users/negara999/Desktop/Card game/ml/real/v2_0761_4C.png",
+  "rank": "4",
+  "suit": "C",
+  "frame": 761
+ },
+ {
+  "file": "/Users/negara999/Desktop/Card game/ml/real/v2_0779_4S.png",
+  "rank": "4",
+  "suit": "S",
+  "frame": 779
+ },
+ {
+  "file": "/Users/negara999/Desktop/Card game/ml/real/v2_0796_4H.png",
+  "rank": "4",
+  "suit": "H",
+  "frame": 796
+ },
+ {
+  "file": "/Users/negara999/Desktop/Card game/ml/real/v2_0812_3D.png",
+  "rank": "3",
+  "suit": "D",
+  "frame": 812
+ },
+ {
+  "file": "/Users/negara999/Desktop/Card game/ml/real/v2_0844_3C.png",
+  "rank": "3",
+  "suit": "C",
+  "frame": 844
+ },
+ {
+  "file": "/Users/negara999/Desktop/Card game/ml/real/v2_0862_3S.png",
+  "rank": "3",
+  "suit": "S",
+  "frame": 862
+ },
+ {
+  "file": "/Users/negara999/Desktop/Card game/ml/real/v2_0896_3H.png",
+  "rank": "3",
+  "suit": "H",
+  "frame": 896
+ },
+ {
+  "file": "/Users/negara999/Desktop/Card game/ml/real/v2_0914_2D.png",
+  "rank": "2",
+  "suit": "D",
+  "frame": 914
+ },
+ {
+  "file": "/Users/negara999/Desktop/Card game/ml/real/v2_0924_2C.png",
+  "rank": "2",
+  "suit": "C",
+  "frame": 924
+ },
+ {
+  "file": "/Users/negara999/Desktop/Card game/ml/real/v2_0958_2S.png",
+  "rank": "2",
+  "suit": "S",
+  "frame": 958
+ },
+ {
+  "file": "/Users/negara999/Desktop/Card game/ml/real/v2_0978_2H.png",
+  "rank": "2",
+  "suit": "H",
+  "frame": 978
+ }
+]
