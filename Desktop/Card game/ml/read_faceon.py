@@ -15,6 +15,13 @@ LABELS = os.path.join(ROOT, "models", "labels.json")
 SUIT_CHAR = {"S": "\u2660", "H": "\u2665", "C": "\u2663", "D": "\u2666"}
 
 
+def brighten(bgr, gamma=0.45):
+    """Normalise dark phone video before card detection."""
+    f = bgr.astype(np.float32) / 255.0
+    return np.clip(np.power(f, gamma) * 255, 0, 255).astype(np.uint8)
+
+
+
 class Clf:
     def __init__(self):
         so = ort.SessionOptions(); so.intra_op_num_threads = 4
@@ -57,6 +64,7 @@ def detect_card(im):
 
 
 def classify_frame(clf, im):
+    im = brighten(im)
     box = detect_card(im)
     if not box:
         return None

@@ -26,6 +26,14 @@ LABELS = os.path.join(ROOT, "models", "labels.json")
 SUIT_CHAR = {"S": "\u2660", "H": "\u2665", "C": "\u2663", "D": "\u2666"}
 
 
+def brighten(bgr, gamma=0.45):
+    """Lift underexposed phone video before thresholding (a dark frame has
+    almost no pixels above the hard-coded brightness thresholds below)."""
+    f = bgr.astype(np.float32) / 255.0
+    return np.clip(np.power(f, gamma) * 255, 0, 255).astype(np.uint8)
+
+
+
 class Classifier:
     def __init__(self, model_path=MODEL):
         so = ort.SessionOptions()
@@ -129,6 +137,7 @@ def crop_is_cardlike(crop):
 
 
 def classify_frame(clf, bgr):
+    bgr = brighten(bgr)
     best = None
     for (x0, y0, x1, y1, _area) in glyph_candidates(bgr):
         cw, ch = x1 - x0, y1 - y0
