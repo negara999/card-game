@@ -1,14 +1,71 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+Guidance for Claude Code when working in this repository.
 
-## Project Status
+## What this is
 
-This is a new, in-progress web-based card game project. Currently only `index.html` exists (empty). No build tooling, framework, or dependencies have been chosen yet.
+A static, no-build web app for tracking/dealing **Texas Hold'em**: a 52-card
+deck you click to assign to player label slots, the board (Blank Cards), split
+cards, and a numbered Custom Table. Winners are evaluated with real Hold'em
+hand ranking (`computeWinners` in `main.js`).
 
-## Architecture
+## Running
 
-When the project is built out, update this file with:
-- The chosen tech stack (framework, build tool, test runner)
-- How to build, run, and test the project
-- Key architectural decisions (game state management, component structure, etc.)
+Open `index.html` directly (`file://` works) or serve the folder statically.
+Deployed on Vercel with HTTP Basic auth (`middleware.js`) and no-cache headers.
+
+## Files
+
+- `index.html` — shell + header controls
+- `main.js` — deck, slots, custom table, undo/redo, `computeWinners`
+- `scanner.js` — in-browser camera scanner (Roboflow inferencejs)
+- `assist.js` — "tap cards in deal order" assistant
+- `localdetect.js` — offline video reader (onnxruntime-web + `models/cards_real.onnx`)
+- `style.css`, `assist.css` — styling
+- `ml/` — Python training/eval scripts (not needed at runtime)
+- `models/` — exported ONNX models (`cards_real.onnx`, `cards_yolo.onnx`, `cardnet.onnx`)
+
+## Local detection (`localdetect.js`)
+
+The web app can read a deal video entirely in the browser with the local models:
+
+```js
+await LocalDetect.load();                 // loads the bundled ensemble
+const { sequence } = await LocalDetect.readVideo('/video.mp4'); // [AS, KC, ...]
+```
+
+There is also a **Local Video** button in the header that opens a file picker.
+The reader samples frames with `video.currentTime` seeks, runs two YOLO index
+detectors (512×512), and collapses per-frame reads into the dealt order
+(sliding majority + longest-run-per-card). Defaults: `fps=20, conf=0.08,
+minVotes=3`. Video seeking needs an HTTP server that supports `Range` requests
+(Vercel does; `python -m http.server` does **not**, so use the Node range server
+or open via `file://`).
+
+### Models & verified accuracy
+
+- `models/cards_real_v3.onnx` — fine-tuned on the three demo clips (mild aug).
+- `models/cards_real.onnx` — retrained with strong angle/zoom augmentation
+  (`degrees=35, scale=0.5, shear=5, perspective, erasing`), 268 frames.
+- `localdetect.js` runs both and prefers agreement, so the demo clips stay
+  exact while new angles/zoom keep working. Verified in headless Chrome:
+
+| Input | Exact order |
+|---|---|
+| `…-32.mp4` original | 14/14 |
+| rotations ±25°, +35° | 14/14 |
+| zoom 1.3× / 0.75× | 14/14 |
+| `…-37.mp4` original | 6/6 |
+| `…-20.mp4` original | 8/9 labelled (3 cards there were never labelled) |
+
+- Retrain with `python ml/build_real_yolo.py --out /tmp/real_yolo` then
+  `python ml/train_real_yolo.py --data /tmp/real_yolo/data.yaml`, export the
+  best checkpoint to ONNX, and copy it to `models/cards_real.onnx`.
+- `ml/_best.pt` is the CardNet rank+suit classifier, **not** a YOLO detector.
+  `ml/read_yolo_winner.py` expects a YOLO model (`models/cards_yolo.onnx`) and
+  fails with a clear message otherwise.
+- Older `models/cards_yolo.onnx` does not generalise to the example videos;
+  `cardnet.onnx` is synthetic-only (~97% synthetic, poor on real video).
+
+The in-browser Roboflow scanner (`scanner.js`) and tap-to-deal assistant
+(`assist.js`) remain the zero-training paths.

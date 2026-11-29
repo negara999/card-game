@@ -22,6 +22,7 @@ RED = {"H", "D"}
 
 # Fonts that render both digits/letters and the four suit glyphs distinctly.
 FONT_CANDIDATES = [
+    # macOS
     "/System/Library/Fonts/Supplemental/Arial.ttf",
     "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
     "/System/Library/Fonts/Supplemental/Arial Italic.ttf",
@@ -39,6 +40,43 @@ FONT_CANDIDATES = [
     "/System/Library/Fonts/Supplemental/AppleGothic.ttf",
     "/System/Library/Fonts/Supplemental/AppleMyungjo.ttf",
     "/System/Library/Fonts/Apple Symbols.ttf",
+    # Windows
+    "C:/Windows/Fonts/arial.ttf",
+    "C:/Windows/Fonts/arialbd.ttf",
+    "C:/Windows/Fonts/ariali.ttf",
+    "C:/Windows/Fonts/ariblk.ttf",
+    "C:/Windows/Fonts/times.ttf",
+    "C:/Windows/Fonts/timesbd.ttf",
+    "C:/Windows/Fonts/timesi.ttf",
+    "C:/Windows/Fonts/cour.ttf",
+    "C:/Windows/Fonts/courbd.ttf",
+    "C:/Windows/Fonts/impact.ttf",
+    "C:/Windows/Fonts/georgia.ttf",
+    "C:/Windows/Fonts/georgiab.ttf",
+    "C:/Windows/Fonts/calibri.ttf",
+    "C:/Windows/Fonts/calibrib.ttf",
+    "C:/Windows/Fonts/consola.ttf",
+    "C:/Windows/Fonts/constan.ttf",
+    "C:/Windows/Fonts/constanb.ttf",
+    "C:/Windows/Fonts/cambria.ttc",
+    "C:/Windows/Fonts/cambriab.ttf",
+    "C:/Windows/Fonts/bookos.ttf",
+    "C:/Windows/Fonts/bookosb.ttf",
+    "C:/Windows/Fonts/pala.ttf",
+    "C:/Windows/Fonts/palab.ttf",
+    "C:/Windows/Fonts/trebuc.ttf",
+    "C:/Windows/Fonts/trebucbd.ttf",
+    "C:/Windows/Fonts/DejaVuSans.ttf",
+    "C:/Windows/Fonts/DejaVuSans-Bold.ttf",
+    "C:/Windows/Fonts/DejaVuSerif.ttf",
+    "C:/Windows/Fonts/DejaVuSerif-Bold.ttf",
+    "C:/Windows/Fonts/seguisym.ttf",
+    # Linux
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf",
 ]
 
 
