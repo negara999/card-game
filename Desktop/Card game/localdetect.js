@@ -243,7 +243,7 @@ async function readVideo(url, opts = {}) {
     perFrame.push({ t, card: best ? best.name : null, score: best ? best.score : 0,
                     y0: best ? best.y0 : 0 });
   }
-  const sequence = collapse(perFrame, opts.minVotes || 3);
+  const sequence = collapse(perFrame, opts.minVotes || 4);
   return { sequence, frames: perFrame };
 }
 
@@ -307,7 +307,7 @@ function mountUI() {
       await load();
       const url = URL.createObjectURL(file);
       const r = await readVideo(url, {});
-      URL.revokeObjectURL(url);
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
       show(r.sequence.length
         ? 'Local read (' + r.sequence.length + '): ' + r.sequence.join(' ')
         : 'Local read: no cards found');

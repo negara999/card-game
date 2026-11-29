@@ -38,7 +38,7 @@ There is also a **Local Video** button in the header that opens a file picker.
 The reader samples frames with `video.currentTime` seeks, runs two YOLO index
 detectors (512×512), and collapses per-frame reads into the dealt order
 (sliding majority + longest-run-per-card). Defaults: `fps=20, conf=0.08,
-minVotes=3`. Video seeking needs an HTTP server that supports `Range` requests
+minVotes=4`. Video seeking needs an HTTP server that supports `Range` requests
 (Vercel does; `python -m http.server` does **not**, so use the Node range server
 or open via `file://`).
 
