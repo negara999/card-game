@@ -1,0 +1,95 @@
+"""Train the riffle card detector. One command, any OS, Python 3.9+:
+
+    python3 "Desktop/Card game/ml/riffle/train.py"
+
+Creates .venv, installs packages, builds the dataset, trains (CUDA / Apple GPU /
+CPU, auto-detected), exports ONNX and scores it on videos it never trained on.
+Result: ml/riffle/out/cards_riffle.onnx  (the app's models are not touched)
+"""
+import argparse
+import glob
+import os
+import shutil
+import subprocess
+import sys
+import venv
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+VENV = os.path.join(HERE, '.venv')
+OUT = os.path.join(HERE, 'out')
+
+
+def bootstrap():
+    """Re-run this script inside a private venv, creating it on first use."""
+    if os.path.realpath(sys.prefix) == os.path.realpath(VENV):
+        return
+    py = os.path.join(VENV, *(('Scripts', 'python.exe') if os.name == 'nt' else ('bin', 'python')))
+    done = os.path.join(VENV, '.installed')
+    if not os.path.exists(done):
+        print('Installing packages (first run only)...', flush=True)
+        venv.create(VENV, with_pip=True, clear=True)
+        pip = [py, '-m', 'pip', 'install', '-q']
+        if os.name == 'nt' and shutil.which('nvidia-smi'):   # PyPI's Windows torch is CPU-only
+            subprocess.check_call(pip + ['torch', 'torchvision', '--index-url',
+                                         'https://download.pytorch.org/whl/cu126'])
+        subprocess.check_call(pip + ['ultralytics', 'onnx', 'onnxslim', 'onnxruntime', 'matplotlib'])
+        open(done, 'w').close()
+    sys.exit(subprocess.call([py, os.path.abspath(__file__)] + sys.argv[1:]))
+
+
+def score(onnx):
+    """Best guess per frame on test videos. Clip 1 picks the best epoch; a/b/d are fully unseen."""
+    from ultralytics import YOLO
+    model = YOLO(onnx, task='detect')
+    print('\nclip  frames  right  wrong  cards_read  false_hits_on_empty   (conf >= 0.25)')
+    for clip in '1abd':
+        right = wrong = total = false = empty = 0
+        cards = {}
+        for f in sorted(glob.glob(os.path.join(HERE, 'data', 'test', clip + '_*.jpg'))):
+            truth = os.path.basename(f)[:-4].split('_')[2]
+            boxes = model.predict(f, conf=.25, imgsz=640, device='cpu', verbose=False)[0].boxes
+            guess = model.names[int(boxes.cls[boxes.conf.argmax()])] if len(boxes) else None
+            if truth == 'none':
+                empty, false = empty + 1, false + (guess is not None)
+                continue
+            total, right, wrong = total + 1, right + (guess == truth), wrong + (guess not in (truth, None))
+            cards.setdefault(truth, []).append(guess == truth)
+        read = sum(2 * sum(v) > len(v) for v in cards.values())
+        print(f'{clip:4}  {total:6}  {right / total:5.0%}  {wrong / total:5.0%}  {read:>4}/{len(cards):<5}  {false}/{empty}')
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--epochs', type=int, default=25)
+    ap.add_argument('--images', type=int, default=6500)
+    ap.add_argument('--batch', type=int, default=32, help='lower this if the GPU runs out of memory')
+    args = ap.parse_args()
+    bootstrap()
+
+    import torch
+    from ultralytics import YOLO, settings
+    import compose
+    settings.update({'sync': False})   # no usage telemetry
+    device = 0 if torch.cuda.is_available() else 'mps' if torch.backends.mps.is_available() else 'cpu'
+    workers = max(1, (os.cpu_count() or 2) - 2)
+    print(f'device={device}  building {args.images} images with {workers} workers...', flush=True)
+    os.makedirs(OUT, exist_ok=True)
+    data = os.path.join(HERE, 'dataset').replace('\\', '/')
+    compose.build(data, args.images, workers)
+
+    os.chdir(OUT)                      # base weights download lands here
+    model = YOLO('yolov8n.pt')
+    # fliplr/flipud must stay 0: mirrored cards do not exist
+    model.train(data=data + '/data.yaml', epochs=args.epochs, imgsz=640, batch=args.batch, device=device,
+                workers=min(6, workers), project=OUT, name='run', exist_ok=True, patience=0, plots=False,
+                fliplr=0, flipud=0, mosaic=.2, close_mosaic=min(6, args.epochs // 2), degrees=20, translate=.1,
+                scale=.3, shear=3, hsv_h=.01, hsv_s=.4, hsv_v=.5, erasing=0)
+    exported = YOLO(str(model.trainer.best)).export(format='onnx', imgsz=640, opset=12)
+    final = os.path.join(OUT, 'cards_riffle.onnx')
+    shutil.copy(exported, final)
+    score(final)
+    print('\nSaved', final)
+
+
+if __name__ == '__main__':             # required: dataset workers re-import this file
+    main()

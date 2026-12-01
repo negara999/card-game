@@ -64,6 +64,10 @@ or open via `file://`).
 - `ml/_best.pt` is the CardNet rank+suit classifier, **not** a YOLO detector.
   `ml/read_yolo_winner.py` expects a YOLO model (`models/cards_yolo.onnx`) and
   fails with a clear message otherwise.
+- **Riffle retraining (one command, any OS, Python 3.9+):** `python3 ml/riffle/train.py`
+  sets up its own venv, builds the dataset from `ml/riffle/data`, trains, exports
+  `ml/riffle/out/cards_riffle.onnx` and scores it on held-out videos. Options:
+  `--epochs`, `--images`, `--batch` (lower if the GPU runs out of memory).
 - Older `models/cards_yolo.onnx` does not generalise to the example videos;
   `cardnet.onnx` is synthetic-only (~97% synthetic, poor on real video).
 
