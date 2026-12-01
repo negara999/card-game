@@ -76,7 +76,22 @@ or open via `file://`).
   (the detector is sensitive to index size in both directions). `decodeRiffle`
   groups frames into card events, assigns every event a different card (a deck
   has no repeats), then adds cards glimpsed in a single frame that no event
-  claimed. `ml/riffle/reader.py` is the same logic in Python and is what
+  claimed. Three guards stop blurred frames from naming wrong cards (they were the
+  only source of wrong cards): a glimpse must be its frame's top read (a runner-up
+  is mostly a 6/9-style shadow); a glimpse is skipped when the frame also reads
+  another suit of the same rank (two same-rank cards blurring past each other);
+  a weak frame (< `SURE` = 0.5) sandwiched between two frames of the same other
+  card is that card blurring, so it is dropped. Frames are read at most 960 px
+  wide (`READ_WIDTH`), the size the model was trained on.
+- **Verified on `videos/` (whole videos, every frame):** 100% precision, 100%
+  recall (185 cards over 4 distinct clips; 4/6/7.mp4 are copies of 3/1/2.mp4),
+  both in headless Chrome (the app's own `readVideo`) and in Python. Re-check
+  with `ml/riffle/.venv/bin/python ml/riffle/score_videos.py`; the truth is
+  `ml/riffle/data/video_truth.json`. The labelled frames (`data/real`,
+  `data/test`) skip cards seen in only one frame, so do not score whole videos
+  against them. Look at frames by reading the video sequentially: OpenCV seeking
+  (`CAP_PROP_POS_FRAMES`) can land a frame off.
+  `ml/riffle/reader.py` is the same logic in Python and is what
   `train.py` scores with; keep the two in sync. `eachFrame` visits every real
   frame once (half-frame seeks, repeats dropped) because a riffled card can
   live in one frame; two detections per frame, about 0.7 s per frame in wasm.

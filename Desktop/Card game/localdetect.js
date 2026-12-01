@@ -230,7 +230,14 @@ function assign(M) {
 // a surer read elsewhere falls back to its next best guess. Last, add cards glimpsed in
 // a single frame (two cards falling together leave only a blurred frame) when no event
 // claimed them.
+const SURE = 0.5;   // a frame read at least this confident is never taken for a blur of its neighbours
+const topRead = f => Object.keys(f).reduce((p, q) => (p === null || f[q] > f[p] ? q : p), null);
 function decodeRiffle(frames, sim = 0.3, floor = 0.25, gap = 3) {
+  // a weak frame (top read under SURE) between two frames that read the same other card
+  // is that card blurring mid-fall, not a new card: drop it
+  const top = frames.map(f => { const c = topRead(f); return c !== null && f[c] >= floor ? c : null; });
+  frames = frames.map((f, t) => (top[t] && f[top[t]] < SURE && t > 0 && t < frames.length - 1 &&
+    top[t - 1] !== null && top[t - 1] === top[t + 1] && top[t - 1] !== top[t]) ? {} : f);
   const names = [...new Set(frames.flatMap(f => Object.keys(f)))].sort();
   const events = [], starts = [];
   let cur = null, quiet = 0;
@@ -258,9 +265,12 @@ function decodeRiffle(frames, sim = 0.3, floor = 0.25, gap = 3) {
   });
   const taken = new Set(out.map(o => o.card)), glimpse = new Map();
   frames.forEach((f, t) => {
-    for (const c of Object.keys(f)) {
-      if (!taken.has(c) && f[c] >= floor && f[c] > (glimpse.has(c) ? glimpse.get(c).conf : 0)) glimpse.set(c, { conf: f[c], t });
-    }
+    const c = topRead(f);   // only a frame's top read: a runner-up is mostly its shadow (6/9)
+    if (c === null) return;
+    // a frame that also reads another suit of the same rank is a blur of two
+    // same-rank cards passing each other: the rank is sure, the suit is a guess
+    if (Object.keys(f).some(o => o !== c && o.slice(0, -1) === c.slice(0, -1) && f[o] >= 0.1)) return;
+    if (!taken.has(c) && f[c] >= floor && f[c] > (glimpse.has(c) ? glimpse.get(c).conf : 0)) glimpse.set(c, { conf: f[c], t });
   });
   // the blurred card is the one leaving, so it goes before the card arriving in that frame
   for (const [card, g] of glimpse) out.push({ t: g.t - 0.5, card });
@@ -317,9 +327,13 @@ async function seekTo(video, t) {
 // Seeking in fixed 1/60 s steps skips or repeats frames when the clip is not exactly
 // 60 fps, and a riffled card can live in a single frame. So step by half a frame and
 // drop repeats (identical pixels).
+// Frames are read at most READ_WIDTH wide: the riffle model was trained on 960x540 frames,
+// and reading 720p at full size adds suit misreads on blurred frames.
+const READ_WIDTH = 960;
 async function eachFrame(video, duration, fn) {
   const canvas = document.createElement('canvas');
-  canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+  const z = Math.min(1, READ_WIDTH / video.videoWidth);
+  canvas.width = Math.round(video.videoWidth * z); canvas.height = Math.round(video.videoHeight * z);
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   const small = document.createElement('canvas');
   small.width = 64; small.height = 36;

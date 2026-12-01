@@ -11,6 +11,8 @@ import numpy as np
 
 TARGET = 140   # index size (px, long side) the detector reads best; smaller or larger both hurt
 TILE = 320     # each spot is cropped tight to a TILE square: two fit in one 640 model input
+SURE = .5      # a frame read at least this confident is never taken for a blur of its neighbours
+READ_WIDTH = 960   # frames are read at most this wide, the size the model was trained on
 
 
 def read_scores(model, im):
@@ -21,6 +23,8 @@ def read_scores(model, im):
     def detect(img):
         b = model.predict(img, conf=.02, imgsz=640, device='cpu', verbose=False)[0].boxes
         return sorted(zip(b.conf.tolist(), [model.names[int(k)] for k in b.cls], b.xywh.tolist()), reverse=True)
+    if im.shape[1] > READ_WIDTH:
+        im = cv2.resize(im, (READ_WIDTH, round(im.shape[0] * READ_WIDTH / im.shape[1])))
     W, spots = im.shape[1], []
     for _, _, (x, y, w, h) in detect(im):
         if len(spots) < 2 and all(abs(x - p) > W / 24 or abs(y - q) > W / 24 for p, q, _ in spots):
@@ -86,6 +90,11 @@ def decode(frames, sim=.3, floor=.25, gap=3):
     collides with a surer read elsewhere falls back to its next best guess.
     Last, add cards glimpsed in a single frame (two cards falling together leave only a
     blurred frame) when no event claimed them."""
+    # a weak frame (top read under SURE) between two frames that read the same other card
+    # is that card blurring mid-fall, not a new card: drop it
+    top = [max(s, key=s.get) if s and max(s.values()) >= floor else None for s in frames]
+    frames = [{} if top[t] and frames[t][top[t]] < SURE and 0 < t < len(frames) - 1
+              and top[t - 1] == top[t + 1] not in (None, top[t]) else s for t, s in enumerate(frames)]
     names = sorted({n for s in frames for n in s})
     events, starts, cur, quiet = [], [], None, 0
     for t, s in enumerate(frames):
@@ -109,9 +118,15 @@ def decode(frames, sim=.3, floor=.25, gap=3):
     out = [(starts[i], names[j]) for i, j in enumerate(assign(M)) if j >= 0 and 0 < M[i, j] >= .2 * M[i].max()]
     taken, glimpse = {c for _, c in out}, {}
     for t, s in enumerate(frames):
-        for c, conf in s.items():
-            if c not in taken and conf >= floor and conf > glimpse.get(c, (0, 0))[0]:
-                glimpse[c] = (conf, t)
+        if not s:
+            continue
+        c = max(s, key=s.get)   # only a frame's top read: a runner-up is mostly its shadow (6/9)
+        # a frame that also reads another suit of the same rank is a blur of two
+        # same-rank cards passing each other: the rank is sure, the suit is a guess
+        if any(o != c and o[:-1] == c[:-1] and x >= .1 for o, x in s.items()):
+            continue
+        if c not in taken and s[c] >= floor and s[c] > glimpse.get(c, (0, 0))[0]:
+            glimpse[c] = (s[c], t)
     # the blurred card is the one leaving, so it goes before the card arriving in that frame
     out += [(t - .5, c) for c, (_, t) in glimpse.items()]
     return [c for _, c in sorted(out)]
@@ -129,5 +144,9 @@ if __name__ == '__main__':
     a, b = {'4S': .5, 'AS': .4}, {'AS': .9}
     assert decode([b, b, {}, {}, {}, a, {'AS': .6, '4S': .5}]) == ['AS', '4S']   # the second AS falls back to 4S
     assert decode([{}, {'KD': .1}]) == []                                # below the floor: no card
-    assert decode([b, b, {'AD': .6, 'AH': .5}, {'AH': .9}, {'AH': .9}]) == ['AS', 'AD', 'AH']   # AD glimpsed once
+    assert decode([b, b, {'KD': .6, 'AH': .5}, {'AH': .9}, {'AH': .9}]) == ['AS', 'KD', 'AH']   # KD glimpsed once
+    assert decode([b, b, {'AD': .6, 'AH': .5}, {'AH': .9}, {'AH': .9}]) == ['AS', 'AH']   # AD/AH blur: suit unsure
+    assert decode([b, b, {'AD': .31, '4D': .2}, b, b]) == ['AS']   # weak blip inside AS: AS blurring
+    c = {'AC': .9}
+    assert decode([b, b, {'AH': .27, 'AD': .04}, c, c]) == ['AS', 'AH', 'AC']   # weak, between two cards
     print('ok')
