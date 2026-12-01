@@ -68,6 +68,21 @@ or open via `file://`).
   sets up its own venv, builds the dataset from `ml/riffle/data`, trains, exports
   `ml/riffle/out/cards_riffle.onnx` and scores it on held-out videos. Options:
   `--epochs`, `--images`, `--batch` (lower if the GPU runs out of memory).
+- **Riffle reading in the app:** the **Riffle Video** button (or
+  `LocalDetect.load(LocalDetect.RIFFLE_MODELS)` then `readVideo(url, { riffle: true })`)
+  uses `models/cards_riffle.onnx` (640 input; copy it from `ml/riffle/out/`).
+  `mosaicRead` finds the two likeliest index spots in the full frame, then reads
+  both again in one pass, each cropped tight and resized so the index is ~140 px
+  (the detector is sensitive to index size in both directions). `decodeRiffle`
+  groups frames into card events, assigns every event a different card (a deck
+  has no repeats), then adds cards glimpsed in a single frame that no event
+  claimed. `ml/riffle/reader.py` is the same logic in Python and is what
+  `train.py` scores with; keep the two in sync. `eachFrame` visits every real
+  frame once (half-frame seeks, repeats dropped) because a riffled card can
+  live in one frame; two detections per frame, about 0.7 s per frame in wasm.
+  The Scan dialog's Video upload (`scanner.js`) uses this reader too.
+- Limit: a card that falls stuck to its neighbour shows in no frame at 60 fps
+  and cannot be read; record slower riffles or at 120/240 fps.
 - Older `models/cards_yolo.onnx` does not generalise to the example videos;
   `cardnet.onnx` is synthetic-only (~97% synthetic, poor on real video).
 

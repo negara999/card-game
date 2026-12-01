@@ -26,6 +26,9 @@ let models = [];   // [{url, session, inputName, outputName, inputSize}]
 // angle/zoom augmentation. Running both and preferring agreement keeps the demo
 // exact while staying robust to new camera angles.
 const DEFAULT_MODELS = ['models/cards_real_v3.onnx', 'models/cards_real.onnx'];
+const RIFFLE_MODELS = ['models/cards_riffle.onnx'];   // trained by ml/riffle/train.py
+// onnxruntime-web 1.18 does not report input dimensions, so non-512 models are listed here
+const INPUT_SIZE = { 'models/cards_riffle.onnx': 640 };
 
 function loadScript(src) {
   return new Promise((resolve, reject) => {
@@ -49,7 +52,7 @@ async function load(modelUrls = DEFAULT_MODELS) {
     const outputName = session.outputNames[0];
     const meta = session.inputMetadata || {};
     const dims = meta[inputName] && meta[inputName].dimensions;
-    const inputSize = (dims && dims[2]) ? dims[2] : 512;
+    const inputSize = (dims && dims[2]) ? dims[2] : (INPUT_SIZE[url] || 512);
     models.push({ url, session, inputName, outputName, inputSize });
   }
   return models;
@@ -91,16 +94,16 @@ function iou(a, b) {
   return inter / (areaA + areaB - inter + 1e-6);
 }
 
-function nms(dets, iouThr = 0.45) {
+function nms(dets, iouThr = 0.45, perClass = false) {
   dets.sort((a, b) => b.score - a.score);
   const keep = [];
   for (const d of dets) {
-    if (keep.every(k => iou(d, k) < iouThr)) keep.push(d);
+    if (keep.every(k => (perClass && k.name !== d.name) || iou(d, k) < iouThr)) keep.push(d);
   }
   return keep;
 }
 
-function decode(output, dims, confThr, scale, left, top, imgW, imgH, model) {
+function decode(output, dims, confThr, scale, left, top, imgW, imgH, model, perClass) {
   // support [1, 4+nc, N] and [1, N, 4+nc]
   const nc = NAMES.length;
   const d = output.data;
@@ -124,23 +127,144 @@ function decode(output, dims, confThr, scale, left, top, imgW, imgH, model) {
     if (x1 < 0 || y1 < 0 || x0 > imgW || y0 > imgH) continue;
     dets.push({ name: NAMES[bestC], score: best, x0, y0, x1, y1, model });
   }
-  return nms(dets);
+  return nms(dets, 0.45, perClass);
 }
 
-async function runModel(m, canvas, confThr) {
+async function runModel(m, canvas, confThr, perClass) {
   const { canvas: lb, scale, left, top } = letterbox(canvas, m.inputSize);
   const tensor = toTensor(lb, m.inputSize);
   const feeds = {};
   feeds[m.inputName] = tensor;
   const out = await m.session.run(feeds);
   const o = out[m.outputName];
-  return decode(o, o.dims, confThr, scale, left, top, canvas.width, canvas.height, m.url);
+  return decode(o, o.dims, confThr, scale, left, top, canvas.width, canvas.height, m.url, perClass);
 }
 
 async function detectCanvas(canvas, confThr = 0.25) {
   const all = [];
   for (const m of models) all.push(...await runModel(m, canvas, confThr));
   return all;
+}
+
+/* ── Riffle reader (same logic as ml/riffle/reader.py) ── */
+const TARGET = 140;  // index size (px, long side) the detector reads best; smaller or larger both hurt
+const TILE = 320;    // each spot is cropped tight to a TILE square: two fit in one 640 model input
+
+// One frame -> {card: confidence}. Find the two likeliest index spots in the full frame,
+// then read both again in one pass, each cropped tight and resized so the index is TARGET px.
+async function mosaicRead(canvas) {
+  const m = models[0];
+  const found = (await runModel(m, canvas, 0.02, true)).sort((p, q) => q.score - p.score);
+  const W = canvas.width, spots = [];
+  for (const d of found) {
+    const x = (d.x0 + d.x1) / 2, y = (d.y0 + d.y1) / 2;
+    if (spots.length < 2 && spots.every(p => Math.abs(x - p.x) > W / 24 || Math.abs(y - p.y) > W / 24))
+      spots.push({ x, y, size: Math.max(d.x1 - d.x0, d.y1 - d.y0) });
+  }
+  const scores = {};
+  if (!spots.length) return scores;
+  const mosaic = document.createElement('canvas');
+  mosaic.width = mosaic.height = 2 * TILE;
+  const ctx = mosaic.getContext('2d');
+  ctx.fillStyle = 'rgb(114,114,114)';
+  ctx.fillRect(0, 0, 2 * TILE, 2 * TILE);
+  spots.forEach((p, k) => {
+    const side = Math.max(8, Math.floor(TILE * p.size / TARGET));
+    const sx = Math.floor(p.x) - side + Math.floor(side / 2), sy = Math.floor(p.y) - side + Math.floor(side / 2);
+    // clip by hand: browsers disagree on source rectangles that leave the image
+    const x0 = Math.max(sx, 0), y0 = Math.max(sy, 0);
+    const x1 = Math.min(sx + side, canvas.width), y1 = Math.min(sy + side, canvas.height);
+    if (x1 <= x0 || y1 <= y0) return;
+    const z = TILE / side;
+    ctx.drawImage(canvas, x0, y0, x1 - x0, y1 - y0, k * TILE + (x0 - sx) * z, (y0 - sy) * z, (x1 - x0) * z, (y1 - y0) * z);
+  });
+  const best = new Map();
+  for (const d of await runModel(m, mosaic, 0.02, true)) {
+    const key = Math.floor((d.x0 + d.x1) / 2 / TILE) + ' ' + d.name;
+    if (d.score > (best.get(key) || 0)) best.set(key, d.score);
+  }
+  for (const [key, c] of best) {   // a card seen at both spots counts twice
+    const name = key.split(' ')[1];
+    scores[name] = (scores[name] || 0) + c;
+  }
+  return scores;
+}
+
+// One-to-one rows -> columns with the highest total score (Hungarian). Column per row, -1 if none.
+function assign(M) {
+  const n = M.length, m = M[0].length, w = Math.max(n, m);
+  let top = 0;
+  for (const r of M) for (const x of r) if (x > top) top = x;
+  const cost = (i, j) => top - (j < m ? M[i][j] : 0);
+  const u = new Array(n + 1).fill(0), v = new Array(w + 1).fill(0);
+  const p = new Array(w + 1).fill(0), way = new Array(w + 1).fill(0);
+  for (let i = 1; i <= n; i++) {
+    p[0] = i;
+    let j0 = 0;
+    const minv = new Array(w + 1).fill(Infinity), used = new Array(w + 1).fill(false);
+    do {
+      used[j0] = true;
+      const i0 = p[j0];
+      let delta = Infinity, j1 = 0;
+      for (let j = 1; j <= w; j++) {
+        if (used[j]) continue;
+        const cur = cost(i0 - 1, j - 1) - u[i0] - v[j];
+        if (cur < minv[j]) { minv[j] = cur; way[j] = j0; }
+        if (minv[j] < delta) { delta = minv[j]; j1 = j; }
+      }
+      for (let j = 0; j <= w; j++) {
+        if (used[j]) { u[p[j]] += delta; v[j] -= delta; } else minv[j] -= delta;
+      }
+      j0 = j1;
+    } while (p[j0] !== 0);
+    while (j0) { p[j0] = p[way[j0]]; j0 = way[j0]; }
+  }
+  const col = new Array(n).fill(-1);
+  for (let j = 1; j <= m; j++) if (p[j]) col[p[j] - 1] = j - 1;
+  return col;
+}
+
+// Per-frame scores (in time order) -> the cards shown, in order, each at most once.
+// Consecutive frames whose scores point the same way form one card event; then every
+// event gets a different card: a deck has no repeats, so a misread that collides with
+// a surer read elsewhere falls back to its next best guess. Last, add cards glimpsed in
+// a single frame (two cards falling together leave only a blurred frame) when no event
+// claimed them.
+function decodeRiffle(frames, sim = 0.3, floor = 0.25, gap = 3) {
+  const names = [...new Set(frames.flatMap(f => Object.keys(f)))].sort();
+  const events = [], starts = [];
+  let cur = null, quiet = 0;
+  for (let t = 0; t < frames.length; t++) {
+    const f = frames[t];
+    const v = names.map(n => f[n] || 0);
+    if (!(Math.max(0, ...v) >= floor)) {
+      if (++quiet >= gap) cur = null;
+      continue;
+    }
+    quiet = 0;
+    let dot = 0, nv = 0, nc = 0;
+    if (cur) for (let i = 0; i < v.length; i++) { dot += v[i] * cur[i]; nv += v[i] * v[i]; nc += cur[i] * cur[i]; }
+    if (cur && dot / Math.sqrt(nv * nc) >= sim) for (let i = 0; i < v.length; i++) cur[i] += v[i];
+    else { cur = v; events.push(cur); starts.push(t); }
+  }
+  if (!events.length) return [];
+  const col = assign(events);
+  const out = [];
+  // a fallback card needs real support in its event (>= 20% of the event's best score):
+  // otherwise a stray repeat of one card would claim another card on next to no evidence
+  events.forEach((e, i) => {
+    const s = col[i] >= 0 ? e[col[i]] : 0;
+    if (s > 0 && s >= 0.2 * Math.max(...e)) out.push({ t: starts[i], card: names[col[i]] });
+  });
+  const taken = new Set(out.map(o => o.card)), glimpse = new Map();
+  frames.forEach((f, t) => {
+    for (const c of Object.keys(f)) {
+      if (!taken.has(c) && f[c] >= floor && f[c] > (glimpse.has(c) ? glimpse.get(c).conf : 0)) glimpse.set(c, { conf: f[c], t });
+    }
+  });
+  // the blurred card is the one leaving, so it goes before the card arriving in that frame
+  for (const [card, g] of glimpse) out.push({ t: g.t - 0.5, card });
+  return out.sort((p, q) => p.t - q.t || (p.card < q.card ? -1 : 1)).map(o => o.card);
 }
 
 function waitEvent(el, ev) {
@@ -189,6 +313,29 @@ async function seekTo(video, t) {
   await p;
 }
 
+// Visit every frame of a paused video once: fn(canvas, t), return false to stop.
+// Seeking in fixed 1/60 s steps skips or repeats frames when the clip is not exactly
+// 60 fps, and a riffled card can live in a single frame. So step by half a frame and
+// drop repeats (identical pixels).
+async function eachFrame(video, duration, fn) {
+  const canvas = document.createElement('canvas');
+  canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  const small = document.createElement('canvas');
+  small.width = 64; small.height = 36;
+  const sctx = small.getContext('2d', { willReadFrequently: true });
+  let last = null;
+  for (let t = 0; t < duration; t += 1 / 120) {
+    await seekTo(video, t);
+    sctx.drawImage(video, 0, 0, 64, 36);
+    const sig = sctx.getImageData(0, 0, 64, 36).data;
+    if (last && sig.every((v, i) => v === last[i])) continue;
+    last = sig;
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    if (await fn(canvas, t) === false) return;
+  }
+}
+
 function pickOne(dets, conf, preferTop) {
   if (!dets.length) return null;
   if (!preferTop) return dets.reduce((a, b) => (b.score > a.score ? b : a));
@@ -235,11 +382,20 @@ async function readVideo(url, opts = {}) {
   const duration = isFinite(video.duration) ? video.duration : 0;
   const step = 1 / fps;
   const perFrame = [];
+  if (opts.riffle) {
+    // shortcut: two detections per frame in wasm, so minutes per clip; use WebGPU if that matters
+    await eachFrame(video, duration, async (frame, t) => {
+      const scores = await mosaicRead(frame);
+      const name = Object.keys(scores).reduce((p, q) => (p && scores[p] >= scores[q] ? p : q), null);
+      const hit = name && scores[name] >= 0.25;
+      perFrame.push({ t, card: hit ? name : null, score: hit ? scores[name] : 0, scores });
+    });
+    return { sequence: decodeRiffle(perFrame.map(f => f.scores)), frames: perFrame };
+  }
   for (let t = 0; t <= duration; t += step) {
     await seekTo(video, t);
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-    const dets = await detectCanvas(canvas, conf);
-    const best = pickBest(dets, conf, preferTop);
+    const best = pickBest(await detectCanvas(canvas, conf), conf, preferTop);
     perFrame.push({ t, card: best ? best.name : null, score: best ? best.score : 0,
                     y0: best ? best.y0 : 0 });
   }
@@ -268,55 +424,63 @@ async function debugImage(url, conf = 0.05) {
            top: dets.slice(0, 5).map(x => ({ name: x.name, score: x.score })) };
 }
 
-window.LocalDetect = { load, readVideo, detectCanvas, collapse, NAMES, debugImage };
+window.LocalDetect = { load, readVideo, detectCanvas, collapse, NAMES, debugImage, RIFFLE_MODELS,
+                       mosaicRead, decodeRiffle, assign, eachFrame };
 
 /* ── Optional UI: pick a video, read it with the local model ── */
 function mountUI() {
   const header = document.querySelector('.header-controls');
   if (!header) return;
-  const btn = document.createElement('button');
-  btn.className = 'preset-btn scan-btn';
-  btn.id = 'btn-local';
-  btn.innerHTML = '&#128247; Local Video';
-  btn.title = 'Read cards from a video file with the offline model';
-  header.appendChild(btn);
-
-  const input = document.createElement('input');
-  input.id = 'local-video-input';
-  input.type = 'file';
-  input.accept = 'video/*';
-  input.hidden = true;
-  document.body.appendChild(input);
-
   const out = document.createElement('div');
   out.id = 'local-read-result';
   out.style.cssText = 'position:fixed;left:12px;bottom:12px;max-width:90vw;padding:8px 12px;' +
     'background:#111;color:#eee;border:1px solid #444;border-radius:6px;font:13px monospace;display:none;z-index:9999';
   document.body.appendChild(out);
-
   const show = (msg) => { out.textContent = msg; out.style.display = 'block'; };
 
-  btn.addEventListener('click', () => input.click());
-  input.addEventListener('change', async () => {
-    const file = input.files && input.files[0];
-    if (!file) return;
-    btn.disabled = true;
-    btn.textContent = 'Reading…';
-    show('Loading model…');
-    try {
-      await load();
-      const url = URL.createObjectURL(file);
-      const r = await readVideo(url, {});
-      setTimeout(() => URL.revokeObjectURL(url), 5000);
-      show(r.sequence.length
-        ? 'Local read (' + r.sequence.length + '): ' + r.sequence.join(' ')
-        : 'Local read: no cards found');
-    } catch (e) {
-      show('Local read failed: ' + e.message);
-    }
-    btn.disabled = false;
-    btn.innerHTML = '&#128247; Local Video';
-  });
+  const readers = [
+    { id: 'local', label: '&#128247; Local Video', title: 'Read cards from a video file with the offline model',
+      models: DEFAULT_MODELS, opts: {} },
+    { id: 'riffle', label: '&#128247; Riffle Video', title: 'Read cards from a riffle video with the offline riffle model',
+      models: RIFFLE_MODELS, opts: { riffle: true } },
+  ];
+  for (const r of readers) {
+    const btn = document.createElement('button');
+    btn.className = 'preset-btn scan-btn';
+    btn.id = 'btn-' + r.id;
+    btn.innerHTML = r.label;
+    btn.title = r.title;
+    header.appendChild(btn);
+
+    const input = document.createElement('input');
+    input.id = r.id + '-video-input';
+    input.type = 'file';
+    input.accept = 'video/*';
+    input.hidden = true;
+    document.body.appendChild(input);
+
+    btn.addEventListener('click', () => input.click());
+    input.addEventListener('change', async () => {
+      const file = input.files && input.files[0];
+      if (!file) return;
+      btn.disabled = true;
+      btn.textContent = 'Reading…';
+      show('Loading model…');
+      try {
+        await load(r.models);
+        const url = URL.createObjectURL(file);
+        const res = await readVideo(url, r.opts);
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+        show(res.sequence.length
+          ? 'Local read (' + res.sequence.length + '): ' + res.sequence.join(' ')
+          : 'Local read: no cards found');
+      } catch (e) {
+        show('Local read failed: ' + e.message);
+      }
+      btn.disabled = false;
+      btn.innerHTML = r.label;
+    });
+  }
 }
 
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mountUI);

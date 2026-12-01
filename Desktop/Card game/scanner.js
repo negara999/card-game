@@ -276,9 +276,6 @@ function closeScanner() {
 /* ── Video upload: read every card in a recorded video, deal them in the order
      they first appear (players in rotation up to the Cards limit, then the
      Blank Cards = board), and let Winner Order show who wins. ── */
-const VIDEO_SAMPLE_FPS = 10;  // matches card dwell (~0.5s/card → several frames each)
-const VIDEO_CONFIRM    = 2;   // require the card to appear on 2 nearby samples
-const VIDEO_WINDOW     = 3;   // … over the last few checked frames
 let videoJob = 0;
 
 const fileInput = document.createElement('input');
@@ -661,7 +658,10 @@ async function processVideo(file) {
   if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
   video.srcObject = null;
 
-  try { await ensureYolo(); } catch (err) { setMsg(err.message); return; }
+  // Uploaded videos are read with the riffle reader in localdetect.js (offline, no key).
+  setMsg('Loading card model…');
+  try { await LocalDetect.load(LocalDetect.RIFFLE_MODELS); }
+  catch (err) { setMsg('Could not load the card model: ' + (err.message || err)); return; }
   if (job !== videoJob) return;
 
   try {
@@ -681,67 +681,42 @@ async function processVideo(file) {
   }
   try { video.currentTime = 0; await waitFor(video, 'seeked'); } catch { /* ignore */ }
 
-  const step = Math.max(1 / VIDEO_SAMPLE_FPS, duration / 600);
-  const recent = [];                 // last few frames' Set(cardId)
-  const order = [];                  // cards in order of first confirmed sighting
-  const known = new Set();
-  const labelHits = new Map();       // raw model label → count, for diagnostics
+  // A riffled card can show in a single frame, so every frame is read.
+  // shortcut: ~0.7 s per frame in wasm, so minutes per clip; use WebGPU if that matters
+  const frames = [];                 // per-frame {card: confidence}
+  let order = [];                    // card ids in the order shown
   let inferErrors = 0, lastError = '';
+  const decodeNow = () => {
+    order = LocalDetect.decodeRiffle(frames).map(classToCardId).filter(Boolean);
+    added.innerHTML = '';
+    order.forEach(id => addChip(id));
+  };
 
-  for (let t = 0; t < duration; t += step) {
-    if (job !== videoJob) return;    // closed or replaced
-    video.currentTime = t;
-    try { await waitFor(video, 'seeked'); } catch { break; }
-
-    let predictions = [];
+  await LocalDetect.eachFrame(video, duration, async (frame, t) => {
+    if (job !== videoJob) return false;    // closed or replaced
     try {
-      predictions = await yoloInfer(video, 0.45) || [];
+      frames.push(await LocalDetect.mosaicRead(frame));
     } catch (err) {
+      frames.push({});
       inferErrors++;
       lastError = (err && (err.message || err)) + '';
       console.error('inference failed:', err);
     }
-    if (job !== videoJob) return;
+    if (job !== videoJob) return false;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-    for (const p of predictions) {
-      const c = String(p.class);
-      labelHits.set(c, (labelHits.get(c) || 0) + 1);
-    }
-
-    // One card per frame during a deal: keep only the most confident read.
-    let topId = null, topConf = 0;
-    for (const p of predictions) {
-      const id = classToCardId(p.class);
-      const conf = p.confidence || 0;
-      if (id && conf > topConf) { topId = id; topConf = conf; }
-    }
-    const seen = new Set(topId ? [topId] : []);
-    recent.push(seen);
-    if (recent.length > VIDEO_WINDOW) recent.shift();
-    for (const id of seen) {
-      if (known.has(id)) continue;
-      if (recent.filter(f => f.has(id)).length >= VIDEO_CONFIRM) {
-        known.add(id);
-        order.push(id);
-        addChip(id);
-      }
-    }
+    if (frames.length % 15 === 0) decodeNow();
     setMsg(`Reading video… ${Math.min(100, Math.round((t / duration) * 100))}%  ·  ${order.length} cards found`);
-  }
+  });
+  if (job !== videoJob) return;
+  decodeNow();
 
   const playable = order.filter(allowedByPreset);
   if (playable.length === 0) {
-    const rawLabels = [...labelHits.entries()]
-      .sort((a, b) => b[1] - a[1]).slice(0, 8)
-      .map(([c, n]) => `${c}×${n}`).join(', ');
-    const matched = [...labelHits.keys()].map(classToCardId).filter(Boolean);
     let why;
-    if (inferErrors)                why = `the model failed ${inferErrors}× (${lastError || 'unknown error'})`;
-    else if (labelHits.size === 0)  why = `the model detected nothing across ${Math.round(duration)}s of video`;
-    else if (matched.length)        why = `it recognised ${matched.length} card(s) (${rawLabels}) but none survived the current deck filter`;
-    else                            why = `it saw these labels but none map to a card: ${rawLabels}`;
-    setMsg(`No cards recognised — ${why}. Try closer cards, brighter light, or a slower deal.`);
+    if (inferErrors)        why = `the model failed ${inferErrors}× (${lastError || 'unknown error'})`;
+    else if (order.length)  why = `it recognised ${order.length} card(s) but none survived the current deck filter`;
+    else                    why = `the model detected nothing across ${Math.round(duration)}s of video`;
+    setMsg(`No cards recognised — ${why}. Try closer cards, brighter light, or a slower riffle.`);
     return;
   }
   const dealt = dealHoldem(playable);

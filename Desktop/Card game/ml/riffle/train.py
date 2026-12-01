@@ -38,24 +38,34 @@ def bootstrap():
 
 
 def score(onnx):
-    """Best guess per frame on test videos. Clip 1 picks the best epoch; a/b/d are fully unseen."""
+    """Held-out check. Clip 1 picks the best epoch; a/b/d are never trained on.
+    right/wrong: best guess per frame. cards: the decoded order against the true order."""
+    import cv2
     from ultralytics import YOLO
+    from reader import decode, read_scores
     model = YOLO(onnx, task='detect')
-    print('\nclip  frames  right  wrong  cards_read  false_hits_on_empty   (conf >= 0.25)')
+    print('\nclip  frames  right  wrong  cards_read  extra_cards  false_hits_on_empty')
     for clip in '1abd':
         right = wrong = total = false = empty = 0
-        cards = {}
+        frames, order = [], []
         for f in sorted(glob.glob(os.path.join(HERE, 'data', 'test', clip + '_*.jpg'))):
             truth = os.path.basename(f)[:-4].split('_')[2]
-            boxes = model.predict(f, conf=.25, imgsz=640, device='cpu', verbose=False)[0].boxes
-            guess = model.names[int(boxes.cls[boxes.conf.argmax()])] if len(boxes) else None
+            s = read_scores(model, cv2.imread(f))
+            frames.append(s)
+            guess = max(s, key=s.get) if s and max(s.values()) >= .25 else None
             if truth == 'none':
                 empty, false = empty + 1, false + (guess is not None)
                 continue
             total, right, wrong = total + 1, right + (guess == truth), wrong + (guess not in (truth, None))
-            cards.setdefault(truth, []).append(guess == truth)
-        read = sum(2 * sum(v) > len(v) for v in cards.values())
-        print(f'{clip:4}  {total:6}  {right / total:5.0%}  {wrong / total:5.0%}  {read:>4}/{len(cards):<5}  {false}/{empty}')
+            if truth not in order:
+                order.append(truth)
+        got = decode(frames)
+        L = [[0] * (len(order) + 1) for _ in range(len(got) + 1)]   # longest common subsequence
+        for i, x in enumerate(got):
+            for j, y in enumerate(order):
+                L[i + 1][j + 1] = L[i][j] + 1 if x == y else max(L[i][j + 1], L[i + 1][j])
+        read = L[-1][-1]
+        print(f'{clip:4}  {total:6}  {right / total:5.0%}  {wrong / total:5.0%}  {read:>4}/{len(order):<5}  {len(got) - read:11}  {false}/{empty}')
 
 
 def main():
