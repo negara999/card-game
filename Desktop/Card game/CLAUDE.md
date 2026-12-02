@@ -19,9 +19,8 @@ Deployed on Vercel with HTTP Basic auth (`middleware.js`) and no-cache headers.
 - `index.html` — shell + header controls
 - `main.js` — deck, slots, custom table, undo/redo, `computeWinners`
 - `scanner.js` — in-browser camera scanner (Roboflow inferencejs)
-- `assist.js` — "tap cards in deal order" assistant
 - `localdetect.js` — offline video reader (onnxruntime-web + `models/cards_real.onnx`)
-- `style.css`, `assist.css` — styling
+- `style.css` — styling
 - `ml/` — Python training/eval scripts (not needed at runtime)
 - `models/` — exported ONNX models (`cards_real.onnx`, `cards_yolo.onnx`, `cardnet.onnx`)
 
@@ -34,7 +33,8 @@ await LocalDetect.load();                 // loads the bundled ensemble
 const { sequence } = await LocalDetect.readVideo('/video.mp4'); // [AS, KC, ...]
 ```
 
-There is also a **Local Video** button in the header that opens a file picker.
+The header's **Riffle Video** button reads a picked file with the riffle model;
+**Video** (in `scanner.js`) does the same and then deals the cards and shows the winner.
 The reader samples frames with `video.currentTime` seeks, runs two YOLO index
 detectors (512×512), and collapses per-frame reads into the dealt order
 (sliding majority + longest-run-per-card). Defaults: `fps=20, conf=0.08,
@@ -101,5 +101,6 @@ or open via `file://`).
 - Older `models/cards_yolo.onnx` does not generalise to the example videos;
   `cardnet.onnx` is synthetic-only (~97% synthetic, poor on real video).
 
-The in-browser Roboflow scanner (`scanner.js`) and tap-to-deal assistant
-(`assist.js`) remain the zero-training paths.
+The live camera **Scan** (`scanner.js`, Roboflow inferencejs) remains the
+zero-training path. The Assist, Enter, Learn and Local Video buttons were removed:
+they were manual entry, unused corner templates, and the old non-riffle model.

@@ -453,8 +453,6 @@ function mountUI() {
   const show = (msg) => { out.textContent = msg; out.style.display = 'block'; };
 
   const readers = [
-    { id: 'local', label: '&#128247; Local Video', title: 'Read cards from a video file with the offline model',
-      models: DEFAULT_MODELS, opts: {} },
     { id: 'riffle', label: '&#128247; Riffle Video', title: 'Read cards from a riffle video with the offline riffle model',
       models: RIFFLE_MODELS, opts: { riffle: true } },
   ];

@@ -1,4 +1,4 @@
-export const config = { matcher: '/:path*', runtime: 'nodejs' };
+export const config = { matcher: '/:path*' };
 
 export default function middleware(req) {
   const auth = req.headers.get('authorization');
