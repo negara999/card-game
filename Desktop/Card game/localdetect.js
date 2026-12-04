@@ -14,8 +14,10 @@
    samples the video, keeps the best detection per frame, then collapses the
    per-frame reads into the dealt order with temporal voting. ── */
 (() => {
-const ORT_URL = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.18.0/dist/ort.min.js';
-const ORT_WASM = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.18.0/dist/';
+// The webgpu bundle also contains the wasm (CPU) backend. 1.18 cannot use WebGPU in
+// current Chrome (it calls the removed adapter.requestAdapterInfo).
+const ORT_URL = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/ort.webgpu.min.js';
+const ORT_WASM = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/';
 const RANKS = ['A','2','3','4','5','6','7','8','9','10','J','Q','K'];
 const SUITS = ['S','H','C','D'];
 const NAMES = [];
@@ -47,7 +49,13 @@ async function load(modelUrls = DEFAULT_MODELS) {
   }
   models = [];
   for (const url of urls) {
-    const session = await ort.InferenceSession.create(url, { executionProviders: ['wasm'] });
+    // GPU when the browser has WebGPU (about 6x faster per frame, same scores), else CPU
+    let session = null;
+    if (navigator.gpu) {
+      try { session = await ort.InferenceSession.create(url, { executionProviders: ['webgpu'] }); }
+      catch (e) { console.warn('WebGPU unavailable, using CPU:', e.message || e); }
+    }
+    if (!session) session = await ort.InferenceSession.create(url, { executionProviders: ['wasm'] });
     const inputName = session.inputNames[0];
     const outputName = session.outputNames[0];
     const meta = session.inputMetadata || {};

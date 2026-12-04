@@ -94,7 +94,10 @@ or open via `file://`).
   `ml/riffle/reader.py` is the same logic in Python and is what
   `train.py` scores with; keep the two in sync. `eachFrame` visits every real
   frame once (half-frame seeks, repeats dropped) because a riffled card can
-  live in one frame; two detections per frame, about 0.7 s per frame in wasm.
+  live in one frame; two detections per frame. Models run on WebGPU when the
+  browser has it (onnxruntime-web 1.22, ~50 ms/frame on Apple GPUs, identical
+  scores) and fall back to wasm (~330 ms/frame). Do not go back to ort 1.18: its
+  WebGPU backend calls `adapter.requestAdapterInfo`, which current Chrome removed.
   The Scan dialog's Video upload (`scanner.js`) uses this reader too.
 - Limit: a card that falls stuck to its neighbour shows in no frame at 60 fps
   and cannot be read; record slower riffles or at 120/240 fps.
