@@ -294,6 +294,7 @@ function assign(M) {
 // a single frame (two cards falling together leave only a blurred frame) when no event
 // claimed them.
 const SURE = 0.5;   // a frame read at least this confident is never taken for a blur of its neighbours
+const SOLID = 3;    // a card that tops this many frames is in view, not a blur
 const topRead = f => Object.keys(f).reduce((p, q) => (p === null || f[q] > f[p] ? q : p), null);
 function decodeRiffle(frames, sim = 0.3, floor = 0.25, gap = 3) {
   // a weak frame (top read under SURE) between two frames that read the same other card
@@ -327,12 +328,19 @@ function decodeRiffle(frames, sim = 0.3, floor = 0.25, gap = 3) {
     if (s > 0 && s >= 0.2 * Math.max(...e)) out.push({ t: starts[i], card: names[col[i]] });
   });
   const taken = new Set(out.map(o => o.card)), glimpse = new Map();
+  const tops = new Map();   // frames in which each card is the top read
+  for (const f of frames) {
+    const c = topRead(f);
+    if (c !== null && f[c] >= floor) tops.set(c, (tops.get(c) || 0) + 1);
+  }
   frames.forEach((f, t) => {
     const c = topRead(f);   // only a frame's top read: a runner-up is mostly its shadow (6/9)
     if (c === null) return;
     // a frame that also reads another suit of the same rank is a blur of two
-    // same-rank cards passing each other: the rank is sure, the suit is a guess
-    if (Object.keys(f).some(o => o !== c && o.slice(0, -1) === c.slice(0, -1) && f[o] >= 0.1)) return;
+    // same-rank cards passing each other: the rank is sure, the suit is a guess.
+    // Not when the card tops several frames: then two cards of that rank are both in view
+    // (9H read for 7 frames next to a 4C misread as 9S was dropped by this rule).
+    if ((tops.get(c) || 0) < SOLID && Object.keys(f).some(o => o !== c && o.slice(0, -1) === c.slice(0, -1) && f[o] >= 0.1)) return;
     if (!taken.has(c) && f[c] >= floor && f[c] > (glimpse.has(c) ? glimpse.get(c).conf : 0)) glimpse.set(c, { conf: f[c], t });
   });
   // the blurred card is the one leaving, so it goes before the card arriving in that frame

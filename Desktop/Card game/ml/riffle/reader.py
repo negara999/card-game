@@ -11,6 +11,7 @@ import numpy as np
 
 TARGET = 140   # index size (px, long side) the detector reads best; smaller or larger both hurt
 TILE = 320     # each spot is cropped tight to a TILE square: two fit in one 640 model input
+SOLID = 3      # a card that tops this many frames is in view, not a blur
 SURE = .5      # a frame read at least this confident is never taken for a blur of its neighbours
 READ_WIDTH = 960   # frames are read at most this wide, the size the model was trained on
 
@@ -117,13 +118,20 @@ def decode(frames, sim=.3, floor=.25, gap=3):
     # otherwise a stray repeat of one card would claim another card on next to no evidence
     out = [(starts[i], names[j]) for i, j in enumerate(assign(M)) if j >= 0 and 0 < M[i, j] >= .2 * M[i].max()]
     taken, glimpse = {c for _, c in out}, {}
+    tops = {}                   # frames in which each card is the top read
+    for s in frames:
+        if s and max(s.values()) >= floor:
+            c = max(s, key=s.get)
+            tops[c] = tops.get(c, 0) + 1
     for t, s in enumerate(frames):
         if not s:
             continue
         c = max(s, key=s.get)   # only a frame's top read: a runner-up is mostly its shadow (6/9)
         # a frame that also reads another suit of the same rank is a blur of two
-        # same-rank cards passing each other: the rank is sure, the suit is a guess
-        if any(o != c and o[:-1] == c[:-1] and x >= .1 for o, x in s.items()):
+        # same-rank cards passing each other: the rank is sure, the suit is a guess.
+        # Not when the card tops several frames: then two cards of that rank are both in view
+        # (9H read for 7 frames next to a 4C misread as 9S was dropped by this rule).
+        if tops.get(c, 0) < SOLID and any(o != c and o[:-1] == c[:-1] and x >= .1 for o, x in s.items()):
             continue
         if c not in taken and s[c] >= floor and s[c] > glimpse.get(c, (0, 0))[0]:
             glimpse[c] = (s[c], t)
@@ -147,6 +155,8 @@ if __name__ == '__main__':
     assert decode([b, b, {'KD': .6, 'AH': .5}, {'AH': .9}, {'AH': .9}]) == ['AS', 'KD', 'AH']   # KD glimpsed once
     assert decode([b, b, {'AD': .6, 'AH': .5}, {'AH': .9}, {'AH': .9}]) == ['AS', 'AH']   # AD/AH blur: suit unsure
     assert decode([b, b, {'AD': .31, '4D': .2}, b, b]) == ['AS']   # weak blip inside AS: AS blurring
+    n, h = {'9S': .6}, {'9H': .9, '9S': .6}   # a 9S held in view while a 9H shows for several frames
+    assert decode([n] * 5 + [h] * 4 + [{'5D': .9}] * 3) == ['9S', '9H', '5D']
     c = {'AC': .9}
     assert decode([b, b, {'AH': .27, 'AD': .04}, c, c]) == ['AS', 'AH', 'AC']   # weak, between two cards
     print('ok')
