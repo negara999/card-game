@@ -58,7 +58,6 @@ const ROW_MIN = 1, ROW_MAX = 52;
 let rowCount = 12;
 const rowSlots = new Array(rowCount).fill(null); // index → cardId | null
 let activeRowTarget = null; // index | null — which row slot is waiting for a card
-let rowSlotClickTimer = null; // pending single-click cut, cancelled by a double-click
 
 /* ── Resize the Custom Table. Shrinking drops the trailing slots (any cards
      in them simply become unplaced again); growing appends empty slots. ── */
@@ -362,67 +361,106 @@ function toggleRowTarget(i) {
   updateStatus();
 }
 
-/* ── Deal a filled Custom Table slot straight to its matching player: slot 1
-     → player 1, slot 2 → player 2, ... wrapping around by labelCount. ── */
-function dealRowSlotToPlayer(index) {
-  const cardId = rowSlots[index];
-  if (!cardId) return;
+/* ── Load an ordered card list into the Custom Table (used after reading a
+     video). The user can then cut at any card and press Start. ── */
+function loadTableFromOrder(ids) {
+  if (!ids || !ids.length) return;
   pushHistory();
-  rowSlots[index] = null;
-  if (activeRowTarget === index) activeRowTarget = null;
-  assignments[cardId] = index % labelCount;
-  renderLabels();
+  const n = Math.min(ROW_MAX, Math.max(ROW_MIN, Math.max(rowSlots.length, ids.length)));
+  rowSlots.length = n;
+  rowCount = n;
+  rowSlots.fill(null);
+  ids.forEach((id, i) => { if (i < n) rowSlots[i] = id; });
+  activeRowTarget = null;
   renderCards();
   updateStatus();
 }
 
-/* ── Double-click the Custom Table's first slot: deal every filled slot, in
-     order, to players in rotation — respecting each player's card limit —
-     then once players are full, continue into Blank Card slots in order. ── */
-function dealAllRowSlotsToPlayers() {
-  if (!rowSlots.some(id => id !== null)) return;
+/* ── Start: deal the Custom Table order to the players + board (standard
+     Hold'em: 2 hole cards each, burn/flop/burn/turn/burn/river) and show the
+     winner. ── */
+function startDealFromTable() {
+  const ids = rowSlots.filter(Boolean);
+  if (!ids.length) {
+    setStatusHTML('Custom Table is empty — read a video or place cards first.');
+    return;
+  }
+  const info = dealHoldem(ids);
+  const results = computeWinners();
+  if (!results.length) { updateStatus(); return; }
+  const w = results[0];
+  const name = (labelNames[w.index] !== undefined && labelNames[w.index] !== '')
+    ? labelNames[w.index]
+    : `Player ${w.index + 1}`;
+  const short = info.have < info.need ? ` (only ${info.have}/${info.need} cards found)` : '';
+  setStatusHTML(`Dealt ${info.players} players × 2 + ${info.board} board (2 burned)${short}. ` +
+                `Winner: <span>${name}</span> — ${HAND_NAMES[w.best.category]}.`);
+}
+
+/* ── Texas Hold'em deal from the ordered card list (the Custom Table order).
+   Deal 2 hole cards to each player (round-robin), then:
+     flop 3 · burn 1 · turn 1 · burn 1 · river 1.
+   Burn cards are discarded (2 total); the 5 board cards go to the Blank Cards.
+   Total cards needed = players×2 + 7. ── */
+function dealHoldem(ids) {
   pushHistory();
-  const dealt = new Set();
+  Object.keys(assignments).forEach(k => delete assignments[k]);
+  Object.keys(splitContents).forEach(k => delete splitContents[k]);
+  Object.keys(splitSlots).forEach(k => delete splitSlots[k]);
+  headSlots.fill(null);
+  rowSlots.fill(null);
+  foldedLabels.clear();
+  nextLabel = 0;
+  activeSplitTarget = null;
+  activeHeadTarget  = null;
+  activeRowTarget   = null;
 
-  rowSlots.forEach(cardId => {
-    if (!cardId) return;
+  const players = Math.max(2, Math.min(MAX, labelCount));
+  let i = 0;
 
-    let target = null;
-    for (let checked = 0; checked < labelCount; checked++) {
-      const candidate = (nextLabel + checked) % labelCount;
-      if (countAssigned(candidate) < cardLimit) { target = candidate; break; }
+  for (let round = 0; round < 2; round++) {
+    for (let p = 0; p < players; p++) {
+      if (i >= ids.length) continue;
+      assignments[ids[i++]] = p;
     }
-    if (target !== null) {
-      assignments[cardId] = target;
-      nextLabel = (target + 1) % labelCount;
-      dealt.add(cardId);
-      return;
-    }
+  }
 
-    const blankIdx = headSlots.indexOf(null);
-    if (blankIdx === -1) return; // players and blanks both full, leave this card in the table
-    headSlots[blankIdx] = cardId;
-    dealt.add(cardId);
-  });
+  const take = () => (i < ids.length ? ids[i++] : null);
+  for (let b = 0; b < 3; b++) { const c = take(); if (c) headSlots[b] = c; } // flop
+  take();                                                    // burn
+  { const c = take(); if (c) headSlots[3] = c; }             // turn
+  take();                                                    // burn
+  { const c = take(); if (c) headSlots[4] = c; }             // river
 
-  rowSlots.forEach((cardId, i) => {
-    if (cardId && dealt.has(cardId)) rowSlots[i] = null;
-  });
-
-  activeRowTarget = null;
+  cardLimit = 2;          // Hold'em = 2 hole cards per player
+  syncCardButtons();
   renderLabels();
   renderCards();
   updateStatus();
+
+  return {
+    players,
+    need: players * 2 + 7,
+    have: ids.length,
+    board: headSlots.filter(Boolean).length,
+    burned: 2,
+  };
+}
+
+function setStatusHTML(html) {
+  const bar = document.getElementById('status-bar');
+  if (bar) bar.innerHTML = html;
 }
 
 /* ── Single-click on a filled Custom Table slot: cut the table there, that
      card and everything after it move to the start, restoring the order. ── */
 function cutRowAt(index) {
-  if (index === 0) return; // already at the front, nothing to cut
+  if (index === 0 || !rowSlots[index]) return; // already at the front / empty slot
   pushHistory();
   const rotated = [...rowSlots.slice(index), ...rowSlots.slice(0, index)];
   rowSlots.splice(0, rowSlots.length, ...rotated);
   renderCards();
+  updateStatus();
 }
 
 /* ── Table Deck: a second full deck placed beside the Full Deck. Clicking a
@@ -872,30 +910,14 @@ function buildRowSection() {
     if (cardId) {
       const { rank, suit } = parseId(cardId);
       const c = clr(suit);
-      const target = i % labelCount;
-      const targetName = (labelNames[target] !== undefined && labelNames[target] !== '')
-        ? labelNames[target]
-        : `Player ${target + 1}`;
       box.className = `row-slot filled ${c}`;
-      box.title = i === 0
-        ? 'Click to cut the table here · Double-click to deal the whole table to players, then Blank Cards'
-        : `Click to cut the table here · Double-click to deal to ${targetName}`;
+      box.title = 'Click to cut: this card (and everything after it) moves to the front';
       box.innerHTML = `
         <span class="hr">${rank}</span><span class="hs">${suit}</span>
         <i class="rm" title="Remove">&#215;</i>`;
-      box.addEventListener('click', e => {
-        if (e.detail > 1) return; // part of a double-click, let dblclick handle it
-        clearTimeout(rowSlotClickTimer);
-        rowSlotClickTimer = setTimeout(() => cutRowAt(i), 220);
-      });
-      box.addEventListener('dblclick', () => {
-        clearTimeout(rowSlotClickTimer);
-        if (i === 0) dealAllRowSlotsToPlayers();
-        else dealRowSlotToPlayer(i);
-      });
+      box.addEventListener('click', () => cutRowAt(i));
       box.querySelector('.rm').addEventListener('click', e => {
         e.stopPropagation();
-        clearTimeout(rowSlotClickTimer);
         removeFromRow(i);
       });
       cell.appendChild(box);
@@ -916,6 +938,15 @@ function buildRowSection() {
   });
 
   wrap.appendChild(row);
+
+  const startBtn = document.createElement('button');
+  startBtn.className = 'start-deal-btn';
+  startBtn.id = 'btn-start-deal';
+  startBtn.textContent = 'Start';
+  startBtn.title = 'Deal the Custom Table order to the players and board, then show the winner';
+  startBtn.addEventListener('click', startDealFromTable);
+  wrap.appendChild(startBtn);
+
   return wrap;
 }
 

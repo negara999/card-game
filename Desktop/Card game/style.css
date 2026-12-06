@@ -241,6 +241,25 @@ header h1 {
   align-items: flex-start;
 }
 
+.start-deal-btn {
+  display: block;
+  margin: 12px auto 2px;
+  padding: 9px 34px;
+  background: linear-gradient(160deg, #1f6b2f, #0f3d1a);
+  color: #eaffea;
+  border: 1px solid #0a2a12;
+  border-radius: 6px;
+  font-size: 0.9rem;
+  font-family: 'Georgia', serif;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  cursor: pointer;
+  box-shadow: 0 1px 4px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.12);
+  transition: background 0.2s, transform 0.08s;
+}
+.start-deal-btn:hover { background: linear-gradient(160deg, #2a8a3e, #14601f); }
+.start-deal-btn:active { transform: translateY(1px); }
+
 .row-slot-cell {
   display: flex;
   flex-direction: column;

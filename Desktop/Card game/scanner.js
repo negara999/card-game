@@ -458,7 +458,9 @@ async function processVideo(file) {
   decodeNow();
   showPhotos(LocalDetect.decodeRiffle(frames), photos);
 
-  const playable = order.filter(allowedByPreset);
+  // The reader sees the riffle bottom-to-top; the Custom Table shows it
+  // top-to-bottom, so reverse the read order.
+  const playable = order.filter(allowedByPreset).reverse();
   if (playable.length === 0) {
     let why;
     if (inferErrors)        why = `the model failed ${inferErrors}× (${lastError || 'unknown error'})`;
@@ -467,115 +469,14 @@ async function processVideo(file) {
     setMsg(`No cards recognised — ${why}. Keep every card corner (rank + suit) in view, use brighter light, or riffle slower.`);
     return;
   }
-  const dealt = dealHoldem(playable);
-
-  // Same winner logic as the site: computeWinners() evaluates each player's
-  // hole cards + the board (Blank Cards) with Texas Hold'em rules.
-  let winnerText = '';
-  try {
-    const results = computeWinners();
-    if (results.length) {
-      const w = results[0];
-      const name = (labelNames[w.index] !== undefined && labelNames[w.index] !== '')
-        ? labelNames[w.index] : `Player ${w.index + 1}`;
-      winnerText = ` Winner: ${name} — ${HAND_NAMES[w.best.category]}.`;
-    }
-  } catch (err) { console.error(err); }
-
-  const short = dealt.have < dealt.need ? ` (only ${dealt.have}/${dealt.need} cards found)` : '';
-  setMsg(`Hold'em: ${dealt.players} players × 2 hole cards, ${dealt.board} on the board${short}.`
-         + winnerText + ` Winner Order is updated — tap Done to see it.`);
-}
-
-/* Start a fresh hand (one Undo restores the previous table) and deal `ids` in
-   order: players in rotation up to the Cards limit, then Blank Cards. */
-function dealHand(ids) {
-  pushHistory();
-  Object.keys(assignments).forEach(k => delete assignments[k]);
-  Object.keys(splitContents).forEach(k => delete splitContents[k]);
-  Object.keys(splitSlots).forEach(k => delete splitSlots[k]);
-  headSlots.fill(null);
-  rowSlots.fill(null);
-  foldedLabels.clear();
-  nextLabel = 0;
-  activeSplitTarget = null;
-  activeHeadTarget  = null;
-  activeRowTarget   = null;
-
-  let players = 0, board = 0, unused = 0;
-  for (const id of ids) {
-    let target = null;
-    for (let checked = 0; checked < labelCount; checked++) {
-      const candidate = (nextLabel + checked) % labelCount;
-      if (countAssigned(candidate) < cardLimit) { target = candidate; break; }
-    }
-    if (target !== null) {
-      assignments[id] = target;
-      nextLabel = (target + 1) % labelCount;
-      players++;
-      continue;
-    }
-    const blankIdx = headSlots.indexOf(null);
-    if (blankIdx === -1) { unused++; continue; }
-    headSlots[blankIdx] = id;
-    board++;
-  }
-
-  renderLabels();
-  renderCards();
-  updateStatus();
-  return { players, board, unused };
-}
-
-/* ── Texas Hold'em deal from the ordered card list (the split order).
-   Deal 2 hole cards to each player (round-robin), then:
-     burn 1 · flop 3 · burn 1 · turn 1 · burn 1 · river 1.
-   Burn cards are discarded; the board goes to the Blank Cards slots.
-   Total cards needed = players×2 + 8 (5 board + 3 burns). ── */
-function dealHoldem(ids) {
-  pushHistory();
-  Object.keys(assignments).forEach(k => delete assignments[k]);
-  Object.keys(splitContents).forEach(k => delete splitContents[k]);
-  Object.keys(splitSlots).forEach(k => delete splitSlots[k]);
-  headSlots.fill(null);
-  rowSlots.fill(null);
-  foldedLabels.clear();
-  nextLabel = 0;
-  activeSplitTarget = null;
-  activeHeadTarget  = null;
-  activeRowTarget   = null;
-
-  const players = Math.max(2, Math.min(MAX, labelCount));
-  let i = 0;
-
-  // 2 hole cards, one round-robin pass per card
-  for (let round = 0; round < 2; round++) {
-    for (let p = 0; p < players; p++) {
-      if (i >= ids.length) continue;
-      assignments[ids[i++]] = p;
-    }
-  }
-
-  const take = () => (i < ids.length ? ids[i++] : null);
-  take();                                                    // burn
-  for (let b = 0; b < 3; b++) { const c = take(); if (c) headSlots[b] = c; } // flop
-  take();                                                    // burn
-  { const c = take(); if (c) headSlots[3] = c; }             // turn
-  take();                                                    // burn
-  { const c = take(); if (c) headSlots[4] = c; }             // river
-
-  cardLimit = 2;          // Hold'em = 2 hole cards per player
-  syncCardButtons();
-  renderLabels();
-  renderCards();
-  updateStatus();
-
-  return {
-    players,
-    need: players * 2 + 8,
-    have: ids.length,
-    board: headSlots.filter(Boolean).length,
-  };
+  // Only as many as this hand needs: players × cards-per-player, plus 8 for
+  // the board (5 shown, 2 burned). Surplus reads are ignored.
+  const needed = labelCount * cardLimit + 8;
+  const toTable = playable.slice(0, needed);
+  loadTableFromOrder(toTable);
+  setMsg(`Read ${toTable.length} card(s) into the Custom Table (need ${needed} = ` +
+         `${labelCount} players × ${cardLimit} + 8). Click a card to cut (it becomes first), ` +
+         `then press Start under the table to deal and show the winner.`);
 }
 
 /* Load the model once; returns true when it's ready. */
