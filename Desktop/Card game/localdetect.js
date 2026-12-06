@@ -58,8 +58,10 @@ async function load(modelUrls = DEFAULT_MODELS) {
     if (!session) session = await ort.InferenceSession.create(url, { executionProviders: ['wasm'] });
     const inputName = session.inputNames[0];
     const outputName = session.outputNames[0];
+    // ort 1.22 lists inputs as [{name, shape}]; older versions keyed them by name
     const meta = session.inputMetadata || {};
-    const dims = meta[inputName] && meta[inputName].dimensions;
+    const info = Array.isArray(meta) ? meta.find(i => i.name === inputName) : meta[inputName];
+    const dims = info && (info.shape || info.dimensions);
     const inputSize = (dims && dims[2]) ? dims[2] : (INPUT_SIZE[url] || 512);
     models.push({ url, session, inputName, outputName, inputSize });
   }
@@ -156,17 +158,26 @@ async function detectCanvas(canvas, confThr = 0.25) {
 
 /* ── Riffle reader (same logic as ml/riffle/reader.py) ── */
 const TARGET = 140;  // index size (px, long side) the detector reads best; smaller or larger both hurt
-const TILE = 320;    // each spot is cropped tight to a TILE square: two fit in one 640 model input
+const TILE = 320;
+const SECOND_PASS_MIN = 0.03;    // each spot is cropped tight to a TILE square: two fit in one 640 model input
 
 // One frame -> {card: confidence}. Find the two likeliest index spots in the full frame,
 // then read both again in one pass, each cropped tight and resized so the index is TARGET px.
-async function mosaicRead(canvas) {
+// onTile(mosaic, k, name, conf), if given, sees each spot's crop (TILE square k of the
+// mosaic) with every card read there: photoKeeper uses it to keep a photo of each card.
+// SPOTS: how many index spots per frame are re-read. The 640 mosaic holds 2x2 tiles, so
+// up to 4 cost the same single model pass; tile k sits at column k % 2, row k / 2.
+const tileX = k => (k % 2) * TILE, tileY = k => Math.floor(k / 2) * TILE;
+async function mosaicRead(canvas, onTile) {
   const m = models[0];
   const found = (await runModel(m, canvas, 0.02, true)).sort((p, q) => q.score - p.score);
+  // nothing card-like in the frame: skip the second pass (17% of frames on the test
+  // videos, identical decoded output; 0.05 already changes it)
+  if (!found.length || found[0].score < SECOND_PASS_MIN) return {};
   const W = canvas.width, spots = [];
   for (const d of found) {
     const x = (d.x0 + d.x1) / 2, y = (d.y0 + d.y1) / 2;
-    if (spots.length < 2 && spots.every(p => Math.abs(x - p.x) > W / 24 || Math.abs(y - p.y) > W / 24))
+    if (spots.length < LocalDetect.SPOTS && spots.every(p => Math.abs(x - p.x) > W / 24 || Math.abs(y - p.y) > W / 24))
       spots.push({ x, y, size: Math.max(d.x1 - d.x0, d.y1 - d.y0) });
   }
   const scores = {};
@@ -184,18 +195,62 @@ async function mosaicRead(canvas) {
     const x1 = Math.min(sx + side, canvas.width), y1 = Math.min(sy + side, canvas.height);
     if (x1 <= x0 || y1 <= y0) return;
     const z = TILE / side;
-    ctx.drawImage(canvas, x0, y0, x1 - x0, y1 - y0, k * TILE + (x0 - sx) * z, (y0 - sy) * z, (x1 - x0) * z, (y1 - y0) * z);
+    ctx.drawImage(canvas, x0, y0, x1 - x0, y1 - y0, tileX(k) + (x0 - sx) * z, tileY(k) + (y0 - sy) * z, (x1 - x0) * z, (y1 - y0) * z);
   });
   const best = new Map();
   for (const d of await runModel(m, mosaic, 0.02, true)) {
-    const key = Math.floor((d.x0 + d.x1) / 2 / TILE) + ' ' + d.name;
+    const key = (Math.floor((d.x0 + d.x1) / 2 / TILE) + 2 * Math.floor((d.y0 + d.y1) / 2 / TILE)) + ' ' + d.name;
     if (d.score > (best.get(key) || 0)) best.set(key, d.score);
   }
-  for (const [key, c] of best) {   // a card seen at both spots counts twice
-    const name = key.split(' ')[1];
+  for (const [key, c] of best) {   // a card seen at several spots counts once per spot
+    const [k, name] = key.split(' ');
     scores[name] = (scores[name] || 0) + c;
+    if (onTile) onTile(mosaic, +k, name, c);
   }
   return scores;
+}
+
+// Keeps, for every card, the clearest photo of its index seen while reading a video:
+// among crops read as that card with confidence >= MIN_CONF, the one with the highest
+// confidence x sharpness (variance of the Laplacian). Set photos.at to the frame's time
+// before each read; photos.get('AS') -> {canvas, conf, t}.
+// MIN_CONF is below the decoder's floor (0.25) so every card it names has a photo, and
+// cards it only glimpsed can be shown too
+const PHOTO = 160, MIN_CONF = 0.1;
+function photoKeeper() {
+  const best = new Map();
+  const probe = document.createElement('canvas');
+  probe.width = probe.height = 64;
+  const pctx = probe.getContext('2d', { willReadFrequently: true });
+  function sharpness(mosaic, k) {
+    pctx.drawImage(mosaic, tileX(k), tileY(k), TILE, TILE, 0, 0, 64, 64);
+    const d = pctx.getImageData(0, 0, 64, 64).data, g = new Float32Array(64 * 64);
+    for (let i = 0; i < g.length; i++) g[i] = 0.299 * d[4 * i] + 0.587 * d[4 * i + 1] + 0.114 * d[4 * i + 2];
+    let n = 0, sum = 0, sq = 0;
+    for (let y = 1; y < 63; y++) for (let x = 1; x < 63; x++) {
+      const i = y * 64 + x, l = 4 * g[i] - g[i - 1] - g[i + 1] - g[i - 64] - g[i + 64];
+      n++; sum += l; sq += l * l;
+    }
+    return sq / n - (sum / n) ** 2;
+  }
+  const keeper = {
+    at: 0,
+    offer(mosaic, k, name, conf) {
+      if (conf < MIN_CONF) return;
+      const have = best.get(name);
+      if (have && conf < 0.7 * have.conf) return;      // clearly worse read: skip the work
+      const score = conf * sharpness(mosaic, k);
+      if (have && score <= have.score) return;
+      const c = have ? have.canvas : document.createElement('canvas');
+      c.width = c.height = PHOTO;
+      // the index sits at the spot's centre, TARGET px wide: keep the middle half
+      c.getContext('2d').drawImage(mosaic, tileX(k) + TILE / 4, tileY(k) + TILE / 4, TILE / 2, TILE / 2, 0, 0, PHOTO, PHOTO);
+      best.set(name, { canvas: c, conf, score, t: keeper.at });
+    },
+    get: name => best.get(name),
+    names: () => [...best.keys()],
+  };
+  return keeper;
 }
 
 // One-to-one rows -> columns with the highest total score (Hungarian). Column per row, -1 if none.
@@ -331,30 +386,141 @@ async function seekTo(video, t) {
   await p;
 }
 
-// Visit every frame of a paused video once: fn(canvas, t), return false to stop.
-// Seeking in fixed 1/60 s steps skips or repeats frames when the clip is not exactly
-// 60 fps, and a riffled card can live in a single frame. So step by half a frame and
-// drop repeats (identical pixels).
+// Visit every frame of a video once: fn(canvas, t), return false to stop. A riffled card
+// can live in a single frame, so no frame may be skipped.
 // Frames are read at most READ_WIDTH wide: the riffle model was trained on 960x540 frames,
 // and reading 720p at full size adds suit misreads on blurred frames.
 const READ_WIDTH = 960;
-async function eachFrame(video, duration, fn) {
-  const canvas = document.createElement('canvas');
+// Seeking to each frame makes the browser decode from the last keyframe: cheap for 720p
+// (~30 ms) but slow for 4K (~125 ms). Above PLAY_PIXELS, play the video at PLAY_RATE
+// instead, pausing on every frame (requestVideoFrameCallback) while it is grabbed: frames
+// then decode in order. The model reads frame N while playback fetches N+1; at 0.25x
+// that race occasionally hid a frame (pause landing after the next one was shown), at
+// 0.125x none in repeated runs. Frames playback still skips are filled in by seeking.
+// For 720p, playback is slower than seeking. (Timing the first seeks does not work as a
+// probe: they sit next to the first keyframe and are always cheap.)
+const PLAY_RATE = 0.125, PLAY_PIXELS = 1920 * 1080;
+// Two canvases used in turn: the next frame is drawn into one while the previous one is
+// still being read from the other (eachFrame keeps at most one read in flight).
+function frameReader(video) {
   const z = Math.min(1, READ_WIDTH / video.videoWidth);
-  canvas.width = Math.round(video.videoWidth * z); canvas.height = Math.round(video.videoHeight * z);
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  const canvases = [0, 1].map(() => {
+    const c = document.createElement('canvas');
+    c.width = Math.round(video.videoWidth * z); c.height = Math.round(video.videoHeight * z);
+    return c;
+  });
+  const ctxs = canvases.map(c => c.getContext('2d', { willReadFrequently: true }));
+  let flip = 0;
   const small = document.createElement('canvas');
   small.width = 64; small.height = 36;
   const sctx = small.getContext('2d', { willReadFrequently: true });
   let last = null;
-  for (let t = 0; t < duration; t += 1 / 120) {
-    await seekTo(video, t);
+  // draw the shown frame; null if it repeats the previous one (identical pixels)
+  return () => {
     sctx.drawImage(video, 0, 0, 64, 36);
     const sig = sctx.getImageData(0, 0, 64, 36).data;
-    if (last && sig.every((v, i) => v === last[i])) continue;
+    if (last && sig.every((v, i) => v === last[i])) return null;
     last = sig;
-    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-    if (await fn(canvas, t) === false) return;
+    flip ^= 1;
+    ctxs[flip].drawImage(video, 0, 0, canvases[flip].width, canvases[flip].height);
+    return canvases[flip];
+  };
+}
+
+async function eachFrame(video, duration, fn) {
+  const draw = frameReader(video);
+  let stopped = false, t = 0, inflight = null;
+  // Read frame N while the browser fetches frame N+1: fn runs in order, one at a time,
+  // but is not awaited before the next frame is grabbed.
+  const visit = async at => {
+    const canvas = draw();
+    if (!canvas) return false;
+    await inflight;
+    if (stopped) return true;
+    inflight = Promise.resolve(fn(canvas, at)).then(r => { if (r === false) stopped = true; });
+    return true;
+  };
+  // half-frame steps: fixed 1/60 s steps skip or repeat frames when the clip is not exactly
+  // 60 fps; repeats are dropped by frameReader
+  const play = 'requestVideoFrameCallback' in HTMLVideoElement.prototype &&
+    video.videoWidth * video.videoHeight > PLAY_PIXELS;
+  if (!play) {
+    for (; t < duration && !stopped; t += 1 / 120) {
+      await seekTo(video, t);
+      await visit(t);
+    }
+    await inflight;
+    return;
+  }
+  await seekTo(video, 0);
+  await visit(0);
+  if (stopped) return inflight;
+  let last = video.currentTime, step = Infinity;
+  video.muted = true;
+  video.playbackRate = PLAY_RATE;
+  try {
+    await new Promise((resolve, reject) => {
+      const done = () => { video.removeEventListener('ended', done); resolve(); };
+      video.addEventListener('ended', done);
+      const onFrame = async (now, md) => {
+        video.pause();
+        try {
+          const at = md.mediaTime, d = at - last;
+          if (d > 1e-3) {
+            step = Math.min(step, d);
+            // frames that playback skipped: seek to each one, then back to this frame
+            if (d > 1.5 * step) {
+              // frame times are not evenly spaced: aim inside the skipped frame, not at its start
+              for (let s = last + step; !stopped && s < at - step / 2; s += step) {
+                await seekTo(video, s + step / 4);
+                if (!await visit(s)) {
+                  await seekTo(video, s + step / 2);
+                  await visit(s);
+                }
+              }
+              await seekTo(video, at + step / 4);
+            }
+            // the element can still show the previous frame when the callback for a new one
+            // fires: the grab then repeats it and is dropped. Seek to the frame and grab again.
+            if (!stopped && !await visit(at)) {
+              await seekTo(video, at + Math.min(step, 1 / 120) / 4);
+              if (!await visit(at)) {
+                await seekTo(video, at + Math.min(step, 1 / 120) / 2);
+                await visit(at);
+              }
+            }
+            last = at;
+          }
+          if (stopped || at >= duration - 1e-3) return done();
+          video.requestVideoFrameCallback(onFrame);
+          await video.play();
+        } catch (e) { reject(e); }
+      };
+      video.requestVideoFrameCallback(onFrame);
+      video.play().catch(reject);
+    });
+    // 'ended' can fire before the callbacks for the last frames: seek through the rest
+    if (isFinite(step)) {
+      for (let s = last + step; !stopped && s < duration; s += step) {
+        await seekTo(video, s);
+        await visit(s);
+      }
+    }
+    await inflight;
+  } finally {
+    video.pause();
+    video.playbackRate = 1;
+  }
+}
+
+// Fallback without requestVideoFrameCallback: seek in half-frame steps (fixed 1/60 s steps
+// skip or repeat frames when the clip is not exactly 60 fps) and drop repeats.
+async function eachFrameBySeek(video, duration, fn) {
+  const draw = frameReader(video);
+  for (let t = 0; t < duration; t += 1 / 120) {
+    await seekTo(video, t);
+    const canvas = draw();
+    if (canvas && await fn(canvas, t) === false) return;
   }
 }
 
@@ -446,8 +612,8 @@ async function debugImage(url, conf = 0.05) {
            top: dets.slice(0, 5).map(x => ({ name: x.name, score: x.score })) };
 }
 
-window.LocalDetect = { load, readVideo, detectCanvas, collapse, NAMES, debugImage, RIFFLE_MODELS,
-                       mosaicRead, decodeRiffle, assign, eachFrame };
+window.LocalDetect = { SPOTS: 2, load, readVideo, detectCanvas, collapse, NAMES, debugImage, RIFFLE_MODELS,
+                       mosaicRead, decodeRiffle, assign, eachFrame, eachFrameBySeek, photoKeeper };
 
 /* ── Optional UI: pick a video, read it with the local model ── */
 function mountUI() {
@@ -461,7 +627,7 @@ function mountUI() {
   const show = (msg) => { out.textContent = msg; out.style.display = 'block'; };
 
   const readers = [
-    { id: 'riffle', label: '&#128247; Riffle Video', title: 'Read cards from a riffle video with the offline riffle model',
+    { id: 'riffle', label: '&#128247; Riffle Video', title: 'Read cards from a riffle video with the offline riffle model.\nFilming tips: 1080p or 720p at 120 fps reads 4-8x faster than 4K; keep every card corner (rank + suit) in view, not under the thumb; good light; keep this tab open while it reads.',
       models: RIFFLE_MODELS, opts: { riffle: true } },
   ];
   for (const r of readers) {

@@ -100,6 +100,7 @@ overlay.innerHTML = `
       <video id="scanner-video" playsinline muted></video>
       <canvas id="scanner-canvas"></canvas>
     </div>
+    <div id="scanner-photos" hidden></div>
     <div class="scanner-info">
       <div id="scanner-msg">Starting camera…</div>
       <div id="scanner-added"></div>
@@ -117,6 +118,53 @@ const canvas = overlay.querySelector('#scanner-canvas');
 const ctx    = canvas.getContext('2d');
 const msg    = overlay.querySelector('#scanner-msg');
 const added  = overlay.querySelector('#scanner-added');
+const photosEl = overlay.querySelector('#scanner-photos');
+
+/* Under the video: the clearest photo of each card read, in deal order, labelled with
+   what the app read, so every read can be checked by eye. Click a photo to jump the
+   video to that moment (paused) and check it there. */
+function photoFigure(name, p, label) {
+  const id = classToCardId(name);
+  const fig = document.createElement('figure');
+  fig.className = 'scan-photo';
+  if (p) {
+    fig.title = `Show this moment in the video (${p.t.toFixed(2)} s)`;
+    fig.addEventListener('click', () => {
+      video.pause();
+      video.controls = true;               // step around the moment with the video controls
+      video.currentTime = p.t;
+      photosEl.querySelectorAll('.scan-photo.selected').forEach(f => f.classList.remove('selected'));
+      fig.classList.add('selected');
+      video.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    });
+    const img = document.createElement('img');
+    img.src = p.canvas.toDataURL('image/jpeg', 0.85);
+    img.alt = name;
+    fig.appendChild(img);
+  }
+  const cap = document.createElement('figcaption');
+  const { rank, suit } = id ? parseId(id) : { rank: name, suit: '' };
+  cap.className = clr(suit);
+  cap.textContent = `${label}${rank}${suit}` + (p ? ` · ${Math.round(p.conf * 100)}% · ${p.t.toFixed(2)}s` : ' · no photo');
+  fig.appendChild(cap);
+  if (p && p.conf < 0.5) fig.classList.add('unsure');   // weak read: worth a look
+  return fig;
+}
+
+function showPhotos(names, photos) {
+  photosEl.innerHTML = '';
+  photosEl.hidden = !names.length;
+  names.forEach((name, i) => photosEl.appendChild(photoFigure(name, photos.get(name), `${i + 1}. `)));
+  // every other card the model glimpsed, however weakly, in time order
+  const counted = new Set(names);
+  const others = photos.names().filter(n => !counted.has(n)).sort((a, b) => photos.get(a).t - photos.get(b).t);
+  if (!others.length) return;
+  const head = document.createElement('div');
+  head.className = 'scan-photos-head';
+  head.textContent = `Also seen, not counted (${others.length})`;
+  photosEl.appendChild(head);
+  others.forEach(name => photosEl.appendChild(photoFigure(name, photos.get(name), '')));
+}
 
 const scanBtn = document.createElement('button');
 scanBtn.className = 'preset-btn scan-btn';
@@ -160,6 +208,8 @@ async function openScanner() {
 
   overlay.hidden = false;
   added.innerHTML = '';
+  photosEl.hidden = true;            // the photo strip is for uploaded videos only
+  video.controls = false;
   recentFrames = [];
   addedThisSession = new Set();
 
@@ -206,7 +256,8 @@ const videoBtn = document.createElement('button');
 videoBtn.className = 'preset-btn scan-btn';
 videoBtn.id = 'btn-video';
 videoBtn.innerHTML = '&#127902; Video';
-videoBtn.title = 'Upload a video of the deal: cards are split between players and the board, then the winner is shown';
+videoBtn.title = 'Upload a video of the deal: cards are split between players and the board, then the winner is shown.\n' +
+  'Filming tips: 1080p or 720p at 120 fps reads 4-8x faster than 4K; keep every card corner (rank + suit) in view, not under the thumb; good light; keep this tab open while it reads.';
 document.querySelector('.header-controls').appendChild(videoBtn);
 
 videoBtn.addEventListener('click', () => { fileInput.value = ''; fileInput.click(); });
@@ -375,6 +426,9 @@ async function processVideo(file) {
   // A riffled card can show in a single frame, so every frame is read.
   // shortcut: ~0.7 s per frame in wasm, so minutes per clip; use WebGPU if that matters
   const frames = [];                 // per-frame {card: confidence}
+  const photos = LocalDetect.photoKeeper();   // clearest index photo per card
+  showPhotos([], photos);
+  video.controls = false;            // controls come back when a photo is clicked
   let order = [];                    // card ids in the order shown
   let inferErrors = 0, lastError = '';
   const decodeNow = () => {
@@ -386,7 +440,8 @@ async function processVideo(file) {
   await LocalDetect.eachFrame(video, duration, async (frame, t) => {
     if (job !== videoJob) return false;    // closed or replaced
     try {
-      frames.push(await LocalDetect.mosaicRead(frame));
+      photos.at = t;
+      frames.push(await LocalDetect.mosaicRead(frame, photos.offer));
     } catch (err) {
       frames.push({});
       inferErrors++;
@@ -396,10 +451,12 @@ async function processVideo(file) {
     if (job !== videoJob) return false;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     if (frames.length % 15 === 0) decodeNow();
-    setMsg(`Reading video… ${Math.min(100, Math.round((t / duration) * 100))}%  ·  ${order.length} cards found`);
+    setMsg(`Reading video… ${Math.min(100, Math.round((t / duration) * 100))}%  ·  ${order.length} cards found` +
+           (video.videoWidth > 1920 ? '  ·  4K video: 1080p would read faster' : ''));
   });
   if (job !== videoJob) return;
   decodeNow();
+  showPhotos(LocalDetect.decodeRiffle(frames), photos);
 
   const playable = order.filter(allowedByPreset);
   if (playable.length === 0) {
@@ -407,7 +464,7 @@ async function processVideo(file) {
     if (inferErrors)        why = `the model failed ${inferErrors}× (${lastError || 'unknown error'})`;
     else if (order.length)  why = `it recognised ${order.length} card(s) but none survived the current deck filter`;
     else                    why = `the model detected nothing across ${Math.round(duration)}s of video`;
-    setMsg(`No cards recognised — ${why}. Try closer cards, brighter light, or a slower riffle.`);
+    setMsg(`No cards recognised — ${why}. Keep every card corner (rank + suit) in view, use brighter light, or riffle slower.`);
     return;
   }
   const dealt = dealHoldem(playable);

@@ -1021,6 +1021,7 @@ header h1 {
 @media (orientation: portrait) {
   .scanner-view { aspect-ratio: 3 / 4; }
 }
+.scanner-view canvas { pointer-events: none; }   /* let clicks reach the video controls */
 .scanner-view video,
 .scanner-view canvas {
   position: absolute;
@@ -1031,6 +1032,21 @@ header h1 {
 }
 
 .scanner-info { display: flex; flex-direction: column; gap: 6px; }
+#scanner-photos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 34vh;
+  overflow-y: auto;
+}
+.scan-photo { margin: 0; width: 92px; background: #fff; border-radius: 6px; overflow: hidden; text-align: center; cursor: pointer; border: 3px solid transparent; }
+.scan-photo.selected { border-color: #f5d76e; }
+.scan-photo.unsure { border-color: #e67e22; border-style: dashed; }
+.scan-photos-head { flex-basis: 100%; color: #ccc; font-size: 0.85rem; margin-top: 6px; }
+.scan-photo img { display: block; width: 92px; height: 92px; object-fit: cover; }
+.scan-photo figcaption { font-size: 0.8rem; font-weight: bold; padding: 2px 0; color: #111; }
+.scan-photo figcaption.suit-heart,
+.scan-photo figcaption.suit-diamond { color: #c0392b; }
 #scanner-msg { font-size: 0.85rem; color: #ccc; min-height: 1.2em; }
 #scanner-added {
   display: flex;
