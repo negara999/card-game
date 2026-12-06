@@ -939,13 +939,34 @@ function buildRowSection() {
 
   wrap.appendChild(row);
 
+  const actions = document.createElement('div');
+  actions.className = 'row-actions';
+
   const startBtn = document.createElement('button');
   startBtn.className = 'start-deal-btn';
   startBtn.id = 'btn-start-deal';
   startBtn.textContent = 'Start';
   startBtn.title = 'Deal the Custom Table order to the players and board, then show the winner';
   startBtn.addEventListener('click', startDealFromTable);
-  wrap.appendChild(startBtn);
+
+  const undoBtn = document.createElement('button');
+  undoBtn.className = 'row-action-btn';
+  undoBtn.id = 'btn-row-undo';
+  undoBtn.textContent = 'Undo';
+  undoBtn.title = 'Undo the last Custom Table change';
+  undoBtn.disabled = undoStack.length === 0;
+  undoBtn.addEventListener('click', undoLastChange);
+
+  const redoBtn = document.createElement('button');
+  redoBtn.className = 'row-action-btn';
+  redoBtn.id = 'btn-row-redo';
+  redoBtn.textContent = 'Redo';
+  redoBtn.title = 'Redo the last undone Custom Table change';
+  redoBtn.disabled = redoStack.length === 0;
+  redoBtn.addEventListener('click', redoLastChange);
+
+  actions.append(startBtn, undoBtn, redoBtn);
+  wrap.appendChild(actions);
 
   return wrap;
 }
