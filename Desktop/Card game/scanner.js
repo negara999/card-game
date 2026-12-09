@@ -151,9 +151,82 @@ function photoFigure(name, p, label) {
   return fig;
 }
 
+/* Save every photo the app made while reading the video into a folder the user picks
+   (Chrome/Edge: File System Access API), next to the shown ones and an index.csv:
+     <video> photos <date>/all/f0491_1.892s_s0_9H_91.jpg   every spot crop of every frame
+                          /shown/05_KS_94_1.05s.jpg       the strip, in deal order
+                          /also_seen/9H_90_4.13s.jpg      the 'Also seen, not counted' ones
+                          /index.csv                      one row per photo in all/ */
+async function savePhotos(names, photos, note, btn) {
+  if (!window.showDirectoryPicker) {
+    note.textContent = ' Saving to a folder needs Chrome or Edge on a computer.';
+    return;
+  }
+  let root;
+  try { root = await window.showDirectoryPicker({ id: 'card-photos', mode: 'readwrite' }); }
+  catch { return; }                    // picker closed
+  btn.disabled = true;
+  try {
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-');
+    const dir = await root.getDirectoryHandle(`${videoName.replace(/[\\/:*?"<>|]/g, '_')} photos ${stamp}`, { create: true });
+    const write = async (folder, name, blob) => {
+      const w = await (await folder.getFileHandle(name, { create: true })).createWritable();
+      await w.write(blob);
+      await w.close();
+    };
+    const pct = c => Math.round(c * 100);
+    const counted = new Set(names);
+    const isShown = (e, n) => { const p = photos.get(n); return p && p.frame === e.frame && p.k === e.k; };
+    const all = await dir.getDirectoryHandle('all', { create: true });
+    const rows = ['file,frame,time_s,spot,read,confidence,counted,shown_photo'];
+    for (let i = 0; i < photos.all.length; i++) {
+      const e = photos.all[i];
+      const file = `f${String(e.frame).padStart(4, '0')}_${e.t.toFixed(3)}s_s${e.k}_${e.name}_${pct(e.conf)}.jpg`;
+      await write(all, file, await e.blob);
+      rows.push([file, e.frame, e.t.toFixed(3), e.k, e.name, e.conf.toFixed(3),
+                 counted.has(e.name) ? 'yes' : 'no', isShown(e, e.name) ? 'yes' : 'no'].join(','));
+      if (i % 50 === 0) note.textContent = ` Saving… ${i}/${photos.all.length}`;
+    }
+    const jpeg = c => new Promise(res => c.toBlob(res, 'image/jpeg', 0.9));
+    const shown = await dir.getDirectoryHandle('shown', { create: true });
+    for (const [i, n] of names.entries()) {
+      const p = photos.get(n);
+      if (p) await write(shown, `${String(i + 1).padStart(2, '0')}_${n}_${pct(p.conf)}_${p.t.toFixed(2)}s.jpg`, await jpeg(p.canvas));
+    }
+    const others = photos.names().filter(n => !counted.has(n));
+    if (others.length) {
+      const also = await dir.getDirectoryHandle('also_seen', { create: true });
+      for (const n of others) {
+        const p = photos.get(n);
+        await write(also, `${n}_${pct(p.conf)}_${p.t.toFixed(2)}s.jpg`, await jpeg(p.canvas));
+      }
+    }
+    await write(dir, 'index.csv', new Blob([rows.join('\n') + '\n'], { type: 'text/csv' }));
+    note.textContent = ` Saved ${photos.all.length} photos (+${names.length} shown) to "${dir.name}".`;
+  } catch (err) {
+    note.textContent = ' Could not save: ' + (err.message || err);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 function showPhotos(names, photos) {
   photosEl.innerHTML = '';
   photosEl.hidden = !names.length;
+  if (names.length) {
+    const bar = document.createElement('div');
+    bar.className = 'scan-photos-head';
+    const btn = document.createElement('button');
+    btn.className = 'preset-btn';
+    btn.textContent = '📁 Save photos to folder';
+    btn.title = 'Choose a folder: every photo the app made of the cards is saved there, ' +
+                'with the shown ones and a list (index.csv) to compare with this page';
+    const note = document.createElement('span');
+    note.className = 'scan-save-note';
+    btn.addEventListener('click', () => savePhotos(names, photos, note, btn));
+    bar.append(btn, note);
+    photosEl.appendChild(bar);
+  }
   names.forEach((name, i) => photosEl.appendChild(photoFigure(name, photos.get(name), `${i + 1}. `)));
   // every other card the model glimpsed, however weakly, in time order
   const counted = new Set(names);
@@ -391,7 +464,9 @@ async function inferFrame(video) {
   return collected;
 }
 
+let videoName = 'video';            // for the saved-photos folder name
 async function processVideo(file) {
+  videoName = (file && file.name) || 'video';
   const job = ++videoJob;
 
   overlay.hidden = false;
@@ -441,7 +516,8 @@ async function processVideo(file) {
     if (job !== videoJob) return false;    // closed or replaced
     try {
       photos.at = t;
-      frames.push(await LocalDetect.mosaicRead(frame, photos.offer));
+      photos.frame = frames.length;
+      frames.push(await LocalDetect.mosaicRead(frame, photos));
     } catch (err) {
       frames.push({});
       inferErrors++;

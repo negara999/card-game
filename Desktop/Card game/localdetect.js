@@ -163,12 +163,16 @@ const SECOND_PASS_MIN = 0.03;    // each spot is cropped tight to a TILE square:
 
 // One frame -> {card: confidence}. Find the two likeliest index spots in the full frame,
 // then read both again in one pass, each cropped tight and resized so the index is TARGET px.
-// onTile(mosaic, k, name, conf), if given, sees each spot's crop (TILE square k of the
-// mosaic) with every card read there: photoKeeper uses it to keep a photo of each card.
+// sink, if given, sees each spot's crop (TILE square k of the mosaic): sink.offer(mosaic, k,
+// name, conf) for every card read there (or sink itself, if it is a function), and
+// sink.spot(mosaic, k, name, conf) once per spot with its best read ('none', 0 if nothing).
+// photoKeeper is such a sink: it keeps the clearest photo of each card and all crops.
 // SPOTS: how many index spots per frame are re-read. The 640 mosaic holds 2x2 tiles, so
 // up to 4 cost the same single model pass; tile k sits at column k % 2, row k / 2.
 const tileX = k => (k % 2) * TILE, tileY = k => Math.floor(k / 2) * TILE;
-async function mosaicRead(canvas, onTile) {
+async function mosaicRead(canvas, sink) {
+  const onTile = typeof sink === 'function' ? sink : sink && sink.offer;
+  const onSpot = sink && sink.spot;
   const m = models[0];
   const found = (await runModel(m, canvas, 0.02, true)).sort((p, q) => q.score - p.score);
   // nothing card-like in the frame: skip the second pass (17% of frames on the test
@@ -202,11 +206,14 @@ async function mosaicRead(canvas, onTile) {
     const key = (Math.floor((d.x0 + d.x1) / 2 / TILE) + 2 * Math.floor((d.y0 + d.y1) / 2 / TILE)) + ' ' + d.name;
     if (d.score > (best.get(key) || 0)) best.set(key, d.score);
   }
+  const tops = [];                 // per spot: its best read
   for (const [key, c] of best) {   // a card seen at several spots counts once per spot
     const [k, name] = key.split(' ');
     scores[name] = (scores[name] || 0) + c;
     if (onTile) onTile(mosaic, +k, name, c);
+    if (!tops[k] || c > tops[k].conf) tops[k] = { name, conf: c };
   }
+  if (onSpot) spots.forEach((p, k) => onSpot(mosaic, k, tops[k] ? tops[k].name : 'none', tops[k] ? tops[k].conf : 0));
   return scores;
 }
 
@@ -233,8 +240,20 @@ function photoKeeper() {
     }
     return sq / n - (sum / n) ** 2;
   }
+  const crop = document.createElement('canvas');
+  crop.width = crop.height = PHOTO;
+  const cctx = crop.getContext('2d');
+  // the index sits at the spot's centre, TARGET px wide: keep the middle half
+  const cut = (ctx, mosaic, k) => ctx.drawImage(mosaic, tileX(k) + TILE / 4, tileY(k) + TILE / 4, TILE / 2, TILE / 2, 0, 0, PHOTO, PHOTO);
   const keeper = {
     at: 0,
+    frame: 0,
+    all: [],      // every spot crop: {frame, t, k, name, conf, blob: Promise<Blob>}
+    spot(mosaic, k, name, conf) {
+      cut(cctx, mosaic, k);
+      const blob = new Promise(res => crop.toBlob(res, 'image/jpeg', 0.85));
+      keeper.all.push({ frame: keeper.frame, t: keeper.at, k, name, conf, blob });
+    },
     offer(mosaic, k, name, conf) {
       if (conf < MIN_CONF) return;
       const have = best.get(name);
@@ -243,9 +262,8 @@ function photoKeeper() {
       if (have && score <= have.score) return;
       const c = have ? have.canvas : document.createElement('canvas');
       c.width = c.height = PHOTO;
-      // the index sits at the spot's centre, TARGET px wide: keep the middle half
-      c.getContext('2d').drawImage(mosaic, tileX(k) + TILE / 4, tileY(k) + TILE / 4, TILE / 2, TILE / 2, 0, 0, PHOTO, PHOTO);
-      best.set(name, { canvas: c, conf, score, t: keeper.at });
+      cut(c.getContext('2d'), mosaic, k);
+      best.set(name, { canvas: c, conf, score, t: keeper.at, frame: keeper.frame, k });
     },
     get: name => best.get(name),
     names: () => [...best.keys()],
