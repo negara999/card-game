@@ -1062,6 +1062,12 @@ header h1 {
   background: none; border: none; color: #aaa; font-size: 1rem; cursor: pointer; padding: 0 6px;
 }
 .scanner-x:hover { color: #e94560; }
+.scanner-pop { right: 26px; }
+.scanner-box.popped {
+  width: 100%; max-width: none; height: 100vh; max-height: none;
+  border-radius: 0; border: none; box-shadow: none; transform: none !important; cursor: auto;
+  box-sizing: border-box;
+}
 .scanner-box.drop-ready { outline: 3px dashed #f5d76e; outline-offset: -3px; }
 .scanner-box { cursor: grab; touch-action: none; }
 #scanner-photos { touch-action: pan-y; }   /* the photo strip still scrolls on touch screens */

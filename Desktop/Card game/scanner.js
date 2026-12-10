@@ -96,7 +96,7 @@ overlay.id = 'scanner-overlay';
 overlay.hidden = true;
 overlay.innerHTML = `
   <div class="scanner-box">
-    <div class="scanner-drag" title="Drag the window from anywhere · double-click here to put it back in the middle · drop a video file on it to read it">⠿ drag anywhere to move · drop a video here<button class="scanner-x" id="scanner-x" title="Close this window">✕</button></div>
+    <div class="scanner-drag" title="Drag the window from anywhere · double-click here to put it back in the middle · drop a video file on it to read it">⠿ drag anywhere to move · drop a video here<button class="scanner-x scanner-pop" id="scanner-pop" title="Pop out into its own window (move it to another monitor)">⧉</button><button class="scanner-x" id="scanner-x" title="Close this window">✕</button></div>
     <div class="scanner-view">
       <video id="scanner-video" playsinline muted></video>
       <canvas id="scanner-canvas"></canvas>
@@ -136,6 +136,7 @@ const photosEl = overlay.querySelector('#scanner-photos');
   const place = () => { box.style.transform = `translate(${x}px, ${y}px)`; };
   const handle = e => {
     if (e.button !== 0 || e.target.closest('button, input, select, textarea, a')) return false;
+    if (box.classList.contains('popped')) return false;     // in its own window: move that window instead
     if (e.target === video && video.controls) {
       // keep the bottom strip of the video for its controls (play, seek bar)
       const r = video.getBoundingClientRect();
@@ -218,12 +219,13 @@ function photoFigure(name, p, label) {
                           /also_seen/9H_90_4.13s.jpg      the 'Also seen, not counted' ones
                           /index.csv                      one row per photo in all/ */
 async function savePhotos(names, photos, note, btn) {
-  if (!window.showDirectoryPicker) {
+  const win = btn.ownerDocument.defaultView || window;   // the popped-out window, if it is there
+  if (!win.showDirectoryPicker) {
     note.textContent = ' Saving to a folder needs Chrome or Edge on a computer.';
     return;
   }
   let root;
-  try { root = await window.showDirectoryPicker({ id: 'card-photos', mode: 'readwrite' }); }
+  try { root = await win.showDirectoryPicker({ id: 'card-photos', mode: 'readwrite' }); }
   catch { return; }                    // picker closed
   btn.disabled = true;
   try {
@@ -315,7 +317,7 @@ overlay.querySelector('#scanner-close').addEventListener('click', () => {
   if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; video.srcObject = null; }
   setMsg('Drop another video here, or press 🎞 Video. ✕ (top right) closes this window.');
 });
-overlay.querySelector('#scanner-x').addEventListener('click', closeScanner);
+overlay.querySelector('#scanner-x').addEventListener('click', () => { popIn(); closeScanner(); });
 overlay.querySelector('#scanner-x').addEventListener('pointerdown', e => e.stopPropagation());   // not a drag
 
 // Drop a video file anywhere on the window to read it.
@@ -338,6 +340,55 @@ overlay.querySelector('#scanner-x').addEventListener('pointerdown', e => e.stopP
     else setMsg('That is not a video file. Drop an .mp4 / .mov video.');
   });
 })();
+/* ⧉ Pop out: move the whole window (video, photos, buttons, drop zone) into a separate
+   always-on-top window (Document Picture-in-Picture, Chrome/Edge) that can sit on another
+   monitor; elsewhere a normal pop-up window. Everything keeps working there because it is
+   the same elements. Closing that window, or ⧉ again, puts it back into the page. */
+let popWin = null;
+function popIn() { if (popWin) popWin.close(); }
+(() => {
+  const box = overlay.querySelector('.scanner-box');
+  const btn = overlay.querySelector('#scanner-pop');
+  btn.addEventListener('pointerdown', e => e.stopPropagation());   // not a drag
+  const back = () => {
+    overlay.appendChild(box);
+    box.classList.remove('popped');
+    btn.textContent = '⧉';
+    btn.title = 'Pop out into its own window (move it to another monitor)';
+    popWin = null;
+  };
+  btn.addEventListener('click', async () => {
+    if (popWin) { popIn(); return; }
+    let win = null;
+    try {
+      win = 'documentPictureInPicture' in window
+        ? await documentPictureInPicture.requestWindow({ width: 760, height: 900 })
+        : window.open('', 'card-video-window', 'popup,width=760,height=900');
+    } catch (e) {
+      setMsg('Could not open a separate window: ' + (e.message || e));
+      return;
+    }
+    if (!win) { setMsg('The browser blocked the new window: allow pop-ups for this site.'); return; }
+    const doc = win.document;
+    doc.title = 'Card video';
+    for (const el of document.querySelectorAll('link[rel="stylesheet"], style')) {
+      if (el.href) {
+        const link = doc.createElement('link');
+        link.rel = 'stylesheet'; link.href = el.href;
+        doc.head.appendChild(link);
+      } else doc.head.appendChild(el.cloneNode(true));
+    }
+    doc.body.style.cssText = 'margin:0;background:#1a1a2e;';
+    box.querySelector('.scanner-drag').dispatchEvent(new Event('dblclick'));   // drop any drag offset
+    box.classList.add('popped');
+    doc.body.appendChild(box);
+    popWin = win;
+    btn.textContent = '⇲';
+    btn.title = 'Put it back into the page';
+    win.addEventListener('pagehide', back, { once: true });
+  });
+})();
+
 overlay.querySelector('#scanner-undo').addEventListener('click', () => {
   undoLastChange();
   const chips = added.querySelectorAll('.scan-chip:not(.skipped)');
