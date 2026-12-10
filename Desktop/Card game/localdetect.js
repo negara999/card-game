@@ -165,7 +165,8 @@ const SECOND_PASS_MIN = 0.03;    // each spot is cropped tight to a TILE square:
 // then read both again in one pass, each cropped tight and resized so the index is TARGET px.
 // sink, if given, sees each spot's crop (TILE square k of the mosaic): sink.offer(mosaic, k,
 // name, conf) for every card read there (or sink itself, if it is a function), and
-// sink.spot(mosaic, k, name, conf) once per spot with its best read ('none', 0 if nothing).
+// sink.spot(mosaic, k, name, conf, spot) once per spot with its best read ('none', 0 if
+// nothing) and where it is in the frame (spot.x, spot.y, spot.size).
 // photoKeeper is such a sink: it keeps the clearest photo of each card and all crops.
 // SPOTS: how many index spots per frame are re-read. The 640 mosaic holds 2x2 tiles, so
 // up to 4 cost the same single model pass; tile k sits at column k % 2, row k / 2.
@@ -213,7 +214,7 @@ async function mosaicRead(canvas, sink) {
     if (onTile) onTile(mosaic, +k, name, c);
     if (!tops[k] || c > tops[k].conf) tops[k] = { name, conf: c };
   }
-  if (onSpot) spots.forEach((p, k) => onSpot(mosaic, k, tops[k] ? tops[k].name : 'none', tops[k] ? tops[k].conf : 0));
+  if (onSpot) spots.forEach((p, k) => onSpot(mosaic, k, tops[k] ? tops[k].name : 'none', tops[k] ? tops[k].conf : 0, p));
   return scores;
 }
 
@@ -245,14 +246,31 @@ function photoKeeper() {
   const cctx = crop.getContext('2d');
   // the index sits at the spot's centre, TARGET px wide: keep the middle half
   const cut = (ctx, mosaic, k) => ctx.drawImage(mosaic, tileX(k) + TILE / 4, tileY(k) + TILE / 4, TILE / 2, TILE / 2, 0, 0, PHOTO, PHOTO);
+  // Sightings: the same read at the same place in consecutive frames is one sighting
+  // (a card resting in view, like the packet's bottom card, would otherwise give a photo
+  // per frame). Each keeps its sharpest crop. Gaps of up to GAP frames are bridged.
+  const GAP = 2;
   const keeper = {
     at: 0,
     frame: 0,
-    all: [],      // every spot crop: {frame, t, k, name, conf, blob: Promise<Blob>}
-    spot(mosaic, k, name, conf) {
-      cut(cctx, mosaic, k);
-      const blob = new Promise(res => crop.toBlob(res, 'image/jpeg', 0.85));
-      keeper.all.push({ frame: keeper.frame, t: keeper.at, k, name, conf, blob });
+    all: [],      // sightings, in order of first frame: {first, last, frame, t, k, name, conf, score, blob}
+    spot(mosaic, k, name, conf, p) {
+      const near = r => r.name === name && keeper.frame - r.last <= GAP && r.last < keeper.frame &&
+        Math.hypot(r.x - p.x, r.y - p.y) < Math.max(r.size, p.size);
+      let r = null;
+      for (let i = keeper.all.length - 1; i >= 0 && keeper.frame - keeper.all[i].last <= GAP + 1; i--)
+        if (near(keeper.all[i])) { r = keeper.all[i]; break; }
+      const score = (conf || 0.01) * sharpness(mosaic, k);
+      if (!r) {
+        r = { first: keeper.frame, last: keeper.frame, name, x: p.x, y: p.y, size: p.size, score: -1 };
+        keeper.all.push(r);
+      }
+      r.last = keeper.frame; r.x = p.x; r.y = p.y; r.size = p.size;
+      if (score > r.score) {
+        cut(cctx, mosaic, k);
+        Object.assign(r, { score, conf, frame: keeper.frame, t: keeper.at, k,
+                           blob: new Promise(res => crop.toBlob(res, 'image/jpeg', 0.85)) });
+      }
     },
     offer(mosaic, k, name, conf) {
       if (conf < MIN_CONF) return;
@@ -366,6 +384,21 @@ function decodeRiffle(frames, sim = 0.3, floor = 0.25, gap = 3) {
   return out.sort((p, q) => p.t - q.t || (p.card < q.card ? -1 : 1)).map(o => o.card);
 }
 
+// Riffle over? Feed it each frame's scores and time; true once the riffle has clearly
+// happened (MIN_FRAMES confident frames covering MIN_CARDS different cards) and nothing
+// has been read confidently for QUIET seconds. The rest of the video is then skipped:
+// on the six test videos this skips ~20% of frames, loses no card, and drops some
+// background misreads after the riffle.
+function riffleEnd(strong = 0.8, quiet = 0.6, minFrames = 10, minCards = 8) {
+  let last = null, n = 0;
+  const cards = new Set();
+  return (scores, t) => {
+    const c = topRead(scores);
+    if (c !== null && scores[c] >= strong) { last = t; n++; cards.add(c); }
+    return n >= minFrames && cards.size >= minCards && t - last >= quiet;
+  };
+}
+
 function waitEvent(el, ev) {
   return new Promise((res, rej) => {
     const ok = () => { el.removeEventListener(ev, ok); res(); };
@@ -453,7 +486,138 @@ function frameReader(video) {
   };
 }
 
+// ── Frame-exact decoding with WebCodecs ───────────────────────────────────────
+// The fastest and most exact way to visit every frame: demux the file with mp4box.js
+// and decode it with the browser's VideoDecoder (hardware), in order, a few frames
+// ahead. No seeking or playback timing, so nothing can be skipped, and 4K costs about
+// what 720p does. Returns false (nothing read yet) when this is not possible here,
+// so the caller falls back to the <video>-based readers below.
+const MP4BOX_URL = 'https://cdn.jsdelivr.net/npm/mp4box@0.5.2/dist/mp4box.all.min.js';
+async function eachFrameDecoded(video, duration, fn) {
+  if (!('VideoDecoder' in window) || !('EncodedVideoChunk' in window)) return false;
+  const url = video.currentSrc || video.src;
+  if (!url) return false;
+  let file, track, samples = [], config;
+  try {
+    if (!window.MP4Box) await loadScript(MP4BOX_URL);
+    const buf = await (await fetch(url)).arrayBuffer();
+    file = MP4Box.createFile();
+    const info = await new Promise((resolve, reject) => {
+      file.onReady = resolve;
+      file.onError = reject;
+      buf.fileStart = 0;
+      file.appendBuffer(buf);
+      file.flush();
+    });
+    track = info.videoTracks && info.videoTracks[0];
+    if (!track) return false;
+    config = { codec: track.codec, codedWidth: track.video.width, codedHeight: track.video.height };
+    const trak = file.getTrackById(track.id);
+    for (const entry of trak.mdia.minf.stbl.stsd.entries) {
+      const box = entry.avcC || entry.hvcC || entry.vpcC || entry.av1C;
+      if (box) {
+        const stream = new DataStream(undefined, 0, DataStream.BIG_ENDIAN);
+        box.write(stream);
+        config.description = new Uint8Array(stream.buffer, 8);   // skip the box header
+        break;
+      }
+    }
+    if (!(await VideoDecoder.isConfigSupported(config)).supported) return false;
+    file.onSamples = (id, user, list) => { samples.push(...list); };
+    file.setExtractionOptions(track.id, null, { nbSamples: Infinity });
+    file.start();
+    file.flush();
+    if (!samples.length) return false;
+  } catch (e) {
+    console.warn('WebCodecs reader unavailable, using the video element:', e.message || e);
+    return false;
+  }
+
+  // the browser shows the video rotated by the track matrix (phones store 180°, ±90°)
+  const m = track.matrix || [65536, 0, 0, 0, 65536, 0];
+  const rot = (Math.round(Math.atan2(m[1], m[0]) * 180 / Math.PI) + 360) % 360;
+  const W = track.video.width, H = track.video.height;
+  const dispW = rot % 180 ? H : W, dispH = rot % 180 ? W : H;
+  const z = Math.min(1, READ_WIDTH / dispW);
+  const canvases = [0, 1].map(() => {
+    const c = document.createElement('canvas');
+    c.width = Math.round(dispW * z); c.height = Math.round(dispH * z);
+    return c;
+  });
+  const ctxs = canvases.map(c => c.getContext('2d', { willReadFrequently: true }));
+  const small = document.createElement('canvas');
+  small.width = 64; small.height = 36;
+  const sctx = small.getContext('2d', { willReadFrequently: true });
+  let flip = 0, lastSig = null;
+  const draw = vf => {                      // -> canvas, or null if it repeats the last frame
+    const c = canvases[flip ^ 1], ctx = ctxs[flip ^ 1];
+    ctx.save();
+    ctx.translate(c.width / 2, c.height / 2);
+    ctx.rotate(rot * Math.PI / 180);
+    const w = rot % 180 ? c.height : c.width, h = rot % 180 ? c.width : c.height;
+    ctx.drawImage(vf, -w / 2, -h / 2, w, h);
+    ctx.restore();
+    sctx.drawImage(c, 0, 0, 64, 36);
+    const sig = sctx.getImageData(0, 0, 64, 36).data;
+    if (lastSig && sig.every((v, i) => v === lastSig[i])) return null;
+    lastSig = sig;
+    flip ^= 1;
+    return c;
+  };
+
+  const queue = [];
+  let wake = null, error = null, flushed = false, next = 0, stopped = false, inflight = null;
+  const ping = () => { if (wake) { const w = wake; wake = null; w(); } };
+  const decoder = new VideoDecoder({
+    output: f => { queue.push(f); ping(); },
+    error: e => { error = e; ping(); },
+  });
+  decoder.configure(config);
+  const feed = () => {
+    while (next < samples.length && decoder.decodeQueueSize < 6 && queue.length < 6) {
+      const smp = samples[next++];
+      decoder.decode(new EncodedVideoChunk({
+        type: smp.is_sync ? 'key' : 'delta',
+        timestamp: Math.round(1e6 * smp.cts / smp.timescale),
+        duration: Math.round(1e6 * smp.duration / smp.timescale),
+        data: smp.data,
+      }));
+    }
+    if (next >= samples.length && flushed === false) {
+      flushed = decoder.flush().then(() => { flushed = true; ping(); }, e => { error = e; ping(); });
+    }
+  };
+  try {
+    while (!stopped) {
+      feed();
+      if (error) throw error;
+      if (!queue.length) {
+        if (flushed === true) break;
+        await new Promise(r => { wake = r; });
+        continue;
+      }
+      const vf = queue.shift();
+      const t = vf.timestamp / 1e6;
+      let canvas = null;
+      if (t < duration + 1e-3) canvas = draw(vf);
+      vf.close();
+      if (!canvas) continue;
+      await inflight;                       // read frame N while frame N+1 decodes
+      if (stopped) break;
+      inflight = Promise.resolve(fn(canvas, t)).then(r => { if (r === false) stopped = true; });
+    }
+    await inflight;
+  } finally {
+    queue.forEach(f => f.close());
+    if (decoder.state !== 'closed') decoder.close();
+  }
+  return true;
+}
+
 async function eachFrame(video, duration, fn) {
+  // Off by default: about 2x faster on 4K, but its pixels differ from the <video> element's
+  // by 1 brightness step, which reorders borderline reads (14.mp4: 36 right instead of 38).
+  if (LocalDetect.FAST_DECODE && await eachFrameDecoded(video, duration, fn)) return;
   const draw = frameReader(video);
   let stopped = false, t = 0, inflight = null;
   // Read frame N while the browser fetches frame N+1: fn runs in order, one at a time,
@@ -598,11 +762,13 @@ async function readVideo(url, opts = {}) {
   const perFrame = [];
   if (opts.riffle) {
     // shortcut: two detections per frame in wasm, so minutes per clip; use WebGPU if that matters
+    const over = opts.wholeVideo ? () => false : riffleEnd();
     await eachFrame(video, duration, async (frame, t) => {
       const scores = await mosaicRead(frame);
       const name = Object.keys(scores).reduce((p, q) => (p && scores[p] >= scores[q] ? p : q), null);
       const hit = name && scores[name] >= 0.25;
       perFrame.push({ t, card: hit ? name : null, score: hit ? scores[name] : 0, scores });
+      if (over(scores, t)) return false;   // riffle done: skip the rest
     });
     return { sequence: decodeRiffle(perFrame.map(f => f.scores)), frames: perFrame };
   }
@@ -638,8 +804,8 @@ async function debugImage(url, conf = 0.05) {
            top: dets.slice(0, 5).map(x => ({ name: x.name, score: x.score })) };
 }
 
-window.LocalDetect = { SPOTS: 2, load, readVideo, detectCanvas, collapse, NAMES, debugImage, RIFFLE_MODELS,
-                       mosaicRead, decodeRiffle, assign, eachFrame, eachFrameBySeek, photoKeeper };
+window.LocalDetect = { SPOTS: 2, FAST_DECODE: false, load, readVideo, detectCanvas, collapse, NAMES, debugImage, RIFFLE_MODELS,
+                       mosaicRead, decodeRiffle, assign, eachFrame, eachFrameBySeek, photoKeeper, riffleEnd, eachFrameDecoded };
 
 /* ── Optional UI: pick a video, read it with the local model ── */
 function mountUI() {

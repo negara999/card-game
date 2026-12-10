@@ -96,6 +96,7 @@ overlay.id = 'scanner-overlay';
 overlay.hidden = true;
 overlay.innerHTML = `
   <div class="scanner-box">
+    <div class="scanner-drag" title="Drag the window from anywhere · double-click here to put it back in the middle · drop a video file on it to read it">⠿ drag anywhere to move · drop a video here<button class="scanner-x" id="scanner-x" title="Close this window">✕</button></div>
     <div class="scanner-view">
       <video id="scanner-video" playsinline muted></video>
       <canvas id="scanner-canvas"></canvas>
@@ -120,6 +121,64 @@ const msg    = overlay.querySelector('#scanner-msg');
 const added  = overlay.querySelector('#scanner-added');
 const photosEl = overlay.querySelector('#scanner-photos');
 
+/* The window can be dragged from anywhere on it (the page behind stays usable): press and
+   move more than a few pixels. A press without moving is still a normal click (photos,
+   buttons). Buttons and the video's controls bar are not drag handles. Double-click the
+   top bar to put the window back in the middle; the position is kept between opens. */
+(() => {
+  const box = overlay.querySelector('.scanner-box'), bar = overlay.querySelector('.scanner-drag');
+  let x = 0, y = 0, start = null, dragging = false, noClickUntil = 0;
+  // the click that ends a drag must not click the photo / video under the pointer
+  box.addEventListener('click', ev => {
+    if (performance.now() < noClickUntil) { ev.stopPropagation(); ev.preventDefault(); }
+  }, { capture: true });
+  box.addEventListener('dragstart', e => e.preventDefault());   // no native image drag
+  const place = () => { box.style.transform = `translate(${x}px, ${y}px)`; };
+  const handle = e => {
+    if (e.button !== 0 || e.target.closest('button, input, select, textarea, a')) return false;
+    if (e.target === video && video.controls) {
+      // keep the bottom strip of the video for its controls (play, seek bar)
+      const r = video.getBoundingClientRect();
+      if (e.clientY > r.bottom - 48) return false;
+    }
+    return true;
+  };
+  box.addEventListener('pointerdown', e => {
+    if (!handle(e)) return;
+    start = { px: e.clientX, py: e.clientY, x, y, id: e.pointerId };
+    dragging = false;
+  });
+  box.addEventListener('pointermove', e => {
+    if (!start || e.pointerId !== start.id) return;
+    const dx = e.clientX - start.px, dy = e.clientY - start.py;
+    if (!dragging) {
+      if (Math.hypot(dx, dy) < 6) return;          // still a click
+      dragging = true;
+      box.setPointerCapture(e.pointerId);
+      box.classList.add('dragging');
+    }
+    x = start.x + dx;
+    y = start.y + dy;
+    // keep the top bar on screen so the window can always be grabbed again
+    const r = bar.getBoundingClientRect();
+    if (r.top < 0) y -= r.top;
+    if (r.bottom > innerHeight) y -= r.bottom - innerHeight;
+    if (r.right < 60) x += 60 - r.right;
+    if (r.left > innerWidth - 60) x -= r.left - (innerWidth - 60);
+    place();
+  });
+  const end = () => {
+    if (dragging) {
+      noClickUntil = performance.now() + 40;   // the click that ends a drag comes at once
+      box.classList.remove('dragging');
+    }
+    start = null; dragging = false;
+  };
+  box.addEventListener('pointerup', end);
+  box.addEventListener('pointercancel', end);
+  bar.addEventListener('dblclick', () => { x = 0; y = 0; place(); });
+})();
+
 /* Under the video: the clearest photo of each card read, in deal order, labelled with
    what the app read, so every read can be checked by eye. Click a photo to jump the
    video to that moment (paused) and check it there. */
@@ -138,6 +197,7 @@ function photoFigure(name, p, label) {
       video.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     });
     const img = document.createElement('img');
+    img.draggable = false;
     img.src = p.canvas.toDataURL('image/jpeg', 0.85);
     img.alt = name;
     fig.appendChild(img);
@@ -176,16 +236,18 @@ async function savePhotos(names, photos, note, btn) {
     };
     const pct = c => Math.round(c * 100);
     const counted = new Set(names);
-    const isShown = (e, n) => { const p = photos.get(n); return p && p.frame === e.frame && p.k === e.k; };
+    // the website's photo of this card was taken during this sighting
+    const isShown = (e, n) => { const p = photos.get(n); return p && p.frame >= e.first && p.frame <= e.last; };
     const all = await dir.getDirectoryHandle('all', { create: true });
-    const rows = ['file,frame,time_s,spot,read,confidence,counted,shown_photo'];
-    for (let i = 0; i < photos.all.length; i++) {
-      const e = photos.all[i];
-      const file = `f${String(e.frame).padStart(4, '0')}_${e.t.toFixed(3)}s_s${e.k}_${e.name}_${pct(e.conf)}.jpg`;
+    const rows = ['file,first_frame,last_frame,frames,photo_frame,time_s,spot,read,confidence,counted,shown_photo'];
+    const seen = [...photos.all].sort((a, b) => a.first - b.first);
+    for (let i = 0; i < seen.length; i++) {
+      const e = seen[i];
+      const file = `f${String(e.first).padStart(4, '0')}-${String(e.last).padStart(4, '0')}_${e.t.toFixed(3)}s_${e.name}_${pct(e.conf)}.jpg`;
       await write(all, file, await e.blob);
-      rows.push([file, e.frame, e.t.toFixed(3), e.k, e.name, e.conf.toFixed(3),
+      rows.push([file, e.first, e.last, e.last - e.first + 1, e.frame, e.t.toFixed(3), e.k, e.name, e.conf.toFixed(3),
                  counted.has(e.name) ? 'yes' : 'no', isShown(e, e.name) ? 'yes' : 'no'].join(','));
-      if (i % 50 === 0) note.textContent = ` Saving… ${i}/${photos.all.length}`;
+      if (i % 50 === 0) note.textContent = ` Saving… ${i}/${seen.length}`;
     }
     const jpeg = c => new Promise(res => c.toBlob(res, 'image/jpeg', 0.9));
     const shown = await dir.getDirectoryHandle('shown', { create: true });
@@ -202,7 +264,7 @@ async function savePhotos(names, photos, note, btn) {
       }
     }
     await write(dir, 'index.csv', new Blob([rows.join('\n') + '\n'], { type: 'text/csv' }));
-    note.textContent = ` Saved ${photos.all.length} photos (+${names.length} shown) to "${dir.name}".`;
+    note.textContent = ` Saved ${seen.length} sightings (+${names.length} shown) to "${dir.name}".`;
   } catch (err) {
     note.textContent = ' Could not save: ' + (err.message || err);
   } finally {
@@ -246,7 +308,36 @@ scanBtn.innerHTML = '&#128247; Scan';
 document.querySelector('.header-controls').appendChild(scanBtn);
 
 scanBtn.addEventListener('click', openScanner);
-overlay.querySelector('#scanner-close').addEventListener('click', closeScanner);
+// Done keeps the window (video, photos) on screen so it can be moved aside and reused;
+// only the live camera stops. ✕ on the bar closes it.
+overlay.querySelector('#scanner-close').addEventListener('click', () => {
+  running = false;
+  if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; video.srcObject = null; }
+  setMsg('Drop another video here, or press 🎞 Video. ✕ (top right) closes this window.');
+});
+overlay.querySelector('#scanner-x').addEventListener('click', closeScanner);
+overlay.querySelector('#scanner-x').addEventListener('pointerdown', e => e.stopPropagation());   // not a drag
+
+// Drop a video file anywhere on the window to read it.
+(() => {
+  const box = overlay.querySelector('.scanner-box');
+  const isFileDrag = e => [...(e.dataTransfer && e.dataTransfer.types || [])].includes('Files');
+  box.addEventListener('dragover', e => {
+    if (!isFileDrag(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    box.classList.add('drop-ready');
+  });
+  box.addEventListener('dragleave', e => { if (!box.contains(e.relatedTarget)) box.classList.remove('drop-ready'); });
+  box.addEventListener('drop', e => {
+    if (!isFileDrag(e)) return;
+    e.preventDefault();
+    box.classList.remove('drop-ready');
+    const file = [...e.dataTransfer.files].find(f => f.type.startsWith('video/') || /\.(mp4|mov|m4v|webm)$/i.test(f.name));
+    if (file) processVideo(file);
+    else setMsg('That is not a video file. Drop an .mp4 / .mov video.');
+  });
+})();
 overlay.querySelector('#scanner-undo').addEventListener('click', () => {
   undoLastChange();
   const chips = added.querySelectorAll('.scan-chip:not(.skipped)');
@@ -502,6 +593,8 @@ async function processVideo(file) {
   // shortcut: ~0.7 s per frame in wasm, so minutes per clip; use WebGPU if that matters
   const frames = [];                 // per-frame {card: confidence}
   const photos = LocalDetect.photoKeeper();   // clearest index photo per card
+  const over = LocalDetect.riffleEnd();       // stop reading once the riffle is over
+  let stoppedAt = null;
   showPhotos([], photos);
   video.controls = false;            // controls come back when a photo is clicked
   let order = [];                    // card ids in the order shown
@@ -518,6 +611,7 @@ async function processVideo(file) {
       photos.at = t;
       photos.frame = frames.length;
       frames.push(await LocalDetect.mosaicRead(frame, photos));
+      if (over(frames[frames.length - 1], t)) { stoppedAt = t; return false; }   // riffle done
     } catch (err) {
       frames.push({});
       inferErrors++;
@@ -546,11 +640,12 @@ async function processVideo(file) {
     return;
   }
   // Only as many as this hand needs: players × cards-per-player, plus 8 for
-  // the board (5 shown, 2 burned). Surplus reads are ignored.
+  // the board (5 shown, 3 burned). Surplus reads are ignored.
   const needed = labelCount * cardLimit + 8;
   const toTable = playable.slice(0, needed);
   loadTableFromOrder(toTable);
-  setMsg(`Read ${toTable.length} card(s) into the Custom Table (need ${needed} = ` +
+  setMsg((stoppedAt !== null ? `Riffle over at ${stoppedAt.toFixed(1)} s of ${duration.toFixed(1)} s, rest skipped. ` : '') +
+         `Read ${toTable.length} card(s) into the Custom Table (need ${needed} = ` +
          `${labelCount} players × ${cardLimit} + 8). Click a card to cut (it becomes first), ` +
          `then press Start under the table to deal and show the winner.`);
 }

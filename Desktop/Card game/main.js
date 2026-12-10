@@ -49,6 +49,10 @@ let activeSplitTarget = null; // { splitId, half } | null  — which half is wai
 // Shared "head" row: 8 independent blank cards, each can hold any playing card
 const HEAD_COUNT = 8;
 const headSlots = new Array(HEAD_COUNT).fill(null); // index → cardId | null
+// Blank Cards: the first row (slots 0-4) is the board (flop, flop, flop, turn, river);
+// the second row (slots 5-7) holds the burn cards, shown but never part of a hand.
+const BOARD_SLOTS = 5;
+const isBurnSlot = i => i >= BOARD_SLOTS;
 let activeHeadTarget = null; // index | null — which head slot is waiting for a card
 
 // Custom Table: numbered slots (count selectable 1–52), each can hold any
@@ -393,15 +397,16 @@ function startDealFromTable() {
     ? labelNames[w.index]
     : `Player ${w.index + 1}`;
   const short = info.have < info.need ? ` (only ${info.have}/${info.need} cards found)` : '';
-  setStatusHTML(`Dealt ${info.players} players × 2 + ${info.board} board (2 burned)${short}. ` +
+  setStatusHTML(`Dealt ${info.players} players × 2 + ${info.board} board (${info.burned} burned)${short}. ` +
                 `Winner: <span>${name}</span> — ${HAND_NAMES[w.best.category]}.`);
 }
 
 /* ── Texas Hold'em deal from the ordered card list (the Custom Table order).
-   Deal 2 hole cards to each player (round-robin), then:
-     flop 3 · burn 1 · turn 1 · burn 1 · river 1.
-   Burn cards are discarded (2 total); the 5 board cards go to the Blank Cards.
-   Total cards needed = players×2 + 7. ── */
+   Deal 2 hole cards to each player (round-robin), then, as at a real table:
+     burn 1 · flop 3 · burn 1 · turn 1 · burn 1 · river 1.
+   Board cards fill the first row of Blank Cards (flop, flop, flop, turn, river); the
+   3 burn cards go to the second row, marked BURN, and are not part of any hand.
+   Total = players×2 + 8. ── */
 function dealHoldem(ids) {
   pushHistory();
   Object.keys(assignments).forEach(k => delete assignments[k]);
@@ -426,11 +431,13 @@ function dealHoldem(ids) {
   }
 
   const take = () => (i < ids.length ? ids[i++] : null);
-  for (let b = 0; b < 3; b++) { const c = take(); if (c) headSlots[b] = c; } // flop
-  take();                                                    // burn
-  { const c = take(); if (c) headSlots[3] = c; }             // turn
-  take();                                                    // burn
-  { const c = take(); if (c) headSlots[4] = c; }             // river
+  // dealing order → Blank Cards slot: burn · flop ×3 · burn · turn · burn · river
+  // (row 1 = board 0-4, row 2 = burns 5-7)
+  for (const slot of [5, 0, 1, 2, 6, 3, 7, 4]) {
+    const c = take();
+    if (!c) break;
+    headSlots[slot] = c;
+  }
 
   cardLimit = 2;          // Hold'em = 2 hole cards per player
   syncCardButtons();
@@ -440,10 +447,10 @@ function dealHoldem(ids) {
 
   return {
     players,
-    need: players * 2 + 7,
+    need: players * 2 + 8,
     have: ids.length,
-    board: headSlots.filter(Boolean).length,
-    burned: 2,
+    board: headSlots.filter((id, k) => id && !isBurnSlot(k)).length,
+    burned: headSlots.filter((id, k) => id && isBurnSlot(k)).length,
   };
 }
 
@@ -693,31 +700,41 @@ function buildHeadSection() {
   title.textContent = 'Blank Cards';
   wrap.appendChild(title);
 
+  // row 1: the board · row 2: the burn cards
   const row = document.createElement('div');
   row.className = 'head-row';
+  const burnRow = document.createElement('div');
+  burnRow.className = 'head-row burn-row';
+  const burnTitle = document.createElement('div');
+  burnTitle.className = 'burn-row-title';
+  burnTitle.textContent = 'Burned';
 
   headSlots.forEach((cardId, i) => {
+    const burnSlot = isBurnSlot(i);
     const box = document.createElement('div');
 
     if (cardId) {
       const { rank, suit } = parseId(cardId);
       const c = clr(suit);
-      box.className = `head-slot filled ${c}`;
-      box.title = 'Click to clear';
-      box.innerHTML = `<span class="hr">${rank}</span><span class="hs">${suit}</span>`;
+      box.className = `head-slot filled ${c}${burnSlot ? ' burned' : ''}`;
+      box.title = burnSlot ? 'Burn card (not part of the board) · click to clear' : 'Click to clear';
+      box.innerHTML = `<span class="hr">${rank}</span><span class="hs">${suit}</span>` +
+                      (burnSlot ? '<span class="burn-tag">BURN</span>' : '');
       box.addEventListener('click', () => removeFromHead(i));
     } else {
       const active = activeHeadTarget === i;
       box.className = `head-slot empty${active ? ' active' : ''}`;
       box.title = active ? 'Click to cancel' : 'Click, then pick a card';
-      box.innerHTML = `<span class="head-label">BLANK</span>`;
+      box.innerHTML = `<span class="head-label">${burnSlot ? 'BURN' : 'BLANK'}</span>`;
       box.addEventListener('click', () => toggleHeadTarget(i));
     }
 
-    row.appendChild(box);
+    (burnSlot ? burnRow : row).appendChild(box);
   });
 
   wrap.appendChild(row);
+  wrap.appendChild(burnTitle);
+  wrap.appendChild(burnRow);
   wrap.appendChild(buildWinnersSection());
   return wrap;
 }
@@ -743,7 +760,7 @@ function getPlayerHoleCards(i) {
 }
 
 function getBoardCards() {
-  return headSlots.filter(Boolean).map(parseId);
+  return headSlots.slice(0, BOARD_SLOTS).filter(Boolean).map(parseId);   // the burn row doesn't play
 }
 
 /* Evaluate one hand of up to 5 cards; returns { category, tiebreakers }. */

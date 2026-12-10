@@ -163,6 +163,12 @@ header h1 {
   transform: translateY(-4px);
   box-shadow: 2px 8px 14px rgba(0,0,0,0.4);
 }
+.head-slot.filled.burned { position: relative; opacity: 0.55; filter: grayscale(0.6); }
+.burn-row-title { font-size: 10px; letter-spacing: 2px; color: #666; text-transform: uppercase; margin: 8px 0 4px; }
+.head-slot .burn-tag {
+  position: absolute; left: 0; right: 0; bottom: 2px;
+  font-size: 9px; font-weight: bold; letter-spacing: 1px; text-align: center; color: #e94560;
+}
 .head-slot.filled.suit-spade   { background: #e8ddc0; }
 .head-slot.filled.suit-heart   { background: #f7dde2; }
 .head-slot.filled.suit-club    { background: #f2d675; }
@@ -1031,15 +1037,41 @@ header h1 {
   position: fixed;
   inset: 0;
   z-index: 1000;
-  background: rgba(0,0,0,0.85);
+  background: transparent;
+  pointer-events: none;           /* the page stays usable; only the window takes clicks */
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 16px;
 }
 #scanner-overlay[hidden] { display: none; }
+.scanner-drag {
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+  text-align: center;
+  color: #888;
+  font-size: 0.8rem;
+  padding: 2px 0 4px;
+  border-bottom: 1px solid #2a2a4a;
+}
+.scanner-drag:active { cursor: grabbing; color: #ccc; }
+.scanner-drag { position: relative; }
+.scanner-x {
+  position: absolute; right: 0; top: -2px;
+  background: none; border: none; color: #aaa; font-size: 1rem; cursor: pointer; padding: 0 6px;
+}
+.scanner-x:hover { color: #e94560; }
+.scanner-box.drop-ready { outline: 3px dashed #f5d76e; outline-offset: -3px; }
+.scanner-box { cursor: grab; touch-action: none; }
+#scanner-photos { touch-action: pan-y; }   /* the photo strip still scrolls on touch screens */
+.scanner-box button, .scanner-box video { cursor: auto; }
+.scanner-box .scan-photo { cursor: pointer; }
+.scanner-box.dragging, .scanner-box.dragging * { cursor: grabbing; user-select: none; }
 
 .scanner-box {
+  pointer-events: auto;
+  box-shadow: 0 12px 40px rgba(0,0,0,0.7);
   width: 100%;
   max-width: 720px;
   max-height: 100%;
