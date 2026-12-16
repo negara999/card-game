@@ -403,13 +403,13 @@ overlay.querySelector('#scanner-key').addEventListener('click', async () => {
 
 function setMsg(text) { msg.textContent = text; }
 
-function addChip(cardId, note) {
+function addChip(cardId, note, num) {
   const { rank, suit } = parseId(cardId);
   const chip = document.createElement('span');
   chip.className = `scan-chip ${clr(suit)}${note ? ' skipped' : ''}`;
-  chip.textContent = `${rank}${suit}${note ? ' · ' + note : ''}`;
+  chip.textContent = `${num ? num + '. ' : ''}${rank}${suit}${note ? ' · ' + note : ''}`;
   added.appendChild(chip);
-  added.scrollLeft = added.scrollWidth;
+  added.scrollLeft = num ? 0 : added.scrollWidth;
 }
 
 /* ── Open / close ── */
@@ -657,8 +657,10 @@ async function processVideo(file) {
   let inferErrors = 0, lastError = '';
   const decodeNow = () => {
     order = LocalDetect.decodeRiffle(frames).map(classToCardId).filter(Boolean);
+    // Shown top-to-bottom like the Custom Table (the reader sees the riffle bottom-to-top,
+    // so each newly read card goes first and the rest move one place along).
     added.innerHTML = '';
-    order.forEach(id => addChip(id));
+    order.slice().reverse().forEach((id, i) => addChip(id, '', i + 1));
   };
 
   await LocalDetect.eachFrame(video, duration, async (frame, t) => {
@@ -683,7 +685,7 @@ async function processVideo(file) {
   });
   if (job !== videoJob) return;
   decodeNow();
-  showPhotos(LocalDetect.decodeRiffle(frames), photos);
+  showPhotos(LocalDetect.decodeRiffle(frames).reverse(), photos);   // top-to-bottom, like the table
 
   // The reader sees the riffle bottom-to-top; the Custom Table shows it
   // top-to-bottom, so reverse the read order.

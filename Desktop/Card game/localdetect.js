@@ -984,7 +984,7 @@ function mountUI() {
         const res = await readVideo(url, r.opts);
         setTimeout(() => URL.revokeObjectURL(url), 5000);
         show((res.sequence.length
-          ? 'Local read (' + res.sequence.length + '): ' + res.sequence.join(' ')
+          ? 'Local read, top to bottom (' + res.sequence.length + '): ' + res.sequence.slice().reverse().join(' ')
           : 'Local read: no cards found') + (res.about ? '\n' + res.about : ''));
       } catch (e) {
         show('Local read failed: ' + e.message);
