@@ -13,6 +13,7 @@ TARGET = 140   # index size (px, long side) the detector reads best; smaller or 
 TILE = 320     # each spot is cropped tight to a TILE square: two fit in one 640 model input
 SOLID = 3      # a card that tops this many frames is in view, not a blur
 SURE = .5      # a frame read at least this confident is never taken for a blur of its neighbours
+EVENT_PEAK = .3  # an event read below this in every frame is background (the model's 3S guess), not a card
 READ_WIDTH = 960   # frames are read at most this wide, the size the model was trained on
 
 
@@ -91,13 +92,18 @@ def decode(frames, sim=.3, floor=.25, gap=3):
     collides with a surer read elsewhere falls back to its next best guess.
     Last, add cards glimpsed in a single frame (two cards falling together leave only a
     blurred frame) when no event claimed them."""
+    # after the riffle's last sure read only fingers and the deck's edge are in view:
+    # weak reads there are noise (imp.mp4 added 4S 2C 3S from such frames), so drop them
+    sure = [t for t, s in enumerate(frames) if s and max(s.values()) >= SURE]
+    if sure:
+        frames = [{} if t > sure[-1] + gap else s for t, s in enumerate(frames)]
     # a weak frame (top read under SURE) between two frames that read the same other card
     # is that card blurring mid-fall, not a new card: drop it
     top = [max(s, key=s.get) if s and max(s.values()) >= floor else None for s in frames]
     frames = [{} if top[t] and frames[t][top[t]] < SURE and 0 < t < len(frames) - 1
               and top[t - 1] == top[t + 1] not in (None, top[t]) else s for t, s in enumerate(frames)]
     names = sorted({n for s in frames for n in s})
-    events, starts, cur, quiet = [], [], None, 0
+    events, starts, peaks, cur, quiet = [], [], [], None, 0
     for t, s in enumerate(frames):
         if not s or max(s.values()) < floor:
             quiet += 1
@@ -111,12 +117,15 @@ def decode(frames, sim=.3, floor=.25, gap=3):
             cur = v
             events.append(cur)
             starts.append(t)
+            peaks.append(0.)
+        peaks[-1] = max(peaks[-1], v.max())
     if not events:
         return []
     M = np.array(events)
     # a fallback card needs real support in its event (>= 20% of the event's best score):
     # otherwise a stray repeat of one card would claim another card on next to no evidence
-    out = [(starts[i], names[j]) for i, j in enumerate(assign(M)) if j >= 0 and 0 < M[i, j] >= .2 * M[i].max()]
+    out = [(starts[i], names[j]) for i, j in enumerate(assign(M))
+           if j >= 0 and 0 < M[i, j] >= .2 * M[i].max() and peaks[i] >= EVENT_PEAK]
     taken, glimpse = {c for _, c in out}, {}
     tops = {}                   # frames in which each card is the top read
     for s in frames:

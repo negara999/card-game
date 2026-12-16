@@ -330,16 +330,27 @@ function assign(M) {
 // a single frame (two cards falling together leave only a blurred frame) when no event
 // claimed them.
 const SURE = 0.5;   // a frame read at least this confident is never taken for a blur of its neighbours
-const SOLID = 3;    // a card that tops this many frames is in view, not a blur
+const SOLID = 3;
+const EVENT_PEAK = 0.3;  // an event read below this in every frame is background (the model's 3S guess), not a card    // a card that tops this many frames is in view, not a blur
 const topRead = f => Object.keys(f).reduce((p, q) => (p === null || f[q] > f[p] ? q : p), null);
-function decodeRiffle(frames, sim = 0.3, floor = 0.25, gap = 3) {
+function decodeRiffle(frames, sim, floor, gap) {
+  return decodeRiffleTimed(frames, sim, floor, gap).map(o => o.card);
+}
+
+// Same, with each card's frame index ({t, card}), for placing empty slots.
+function decodeRiffleTimed(frames, sim = 0.3, floor = 0.25, gap = 3) {
+  // After the riffle's last sure read, nothing but fingers and the deck's edge is in view:
+  // weak reads there are noise (imp.mp4 added 4S 2C 3S from such frames), so drop them.
+  let lastSure = -1;
+  frames.forEach((f, t) => { const c = topRead(f); if (c !== null && f[c] >= SURE) lastSure = t; });
+  if (lastSure >= 0) frames = frames.map((f, t) => (t > lastSure + gap ? {} : f));
   // a weak frame (top read under SURE) between two frames that read the same other card
   // is that card blurring mid-fall, not a new card: drop it
   const top = frames.map(f => { const c = topRead(f); return c !== null && f[c] >= floor ? c : null; });
   frames = frames.map((f, t) => (top[t] && f[top[t]] < SURE && t > 0 && t < frames.length - 1 &&
     top[t - 1] !== null && top[t - 1] === top[t + 1] && top[t - 1] !== top[t]) ? {} : f);
   const names = [...new Set(frames.flatMap(f => Object.keys(f)))].sort();
-  const events = [], starts = [];
+  const events = [], starts = [], peaks = [];
   let cur = null, quiet = 0;
   for (let t = 0; t < frames.length; t++) {
     const f = frames[t];
@@ -352,7 +363,8 @@ function decodeRiffle(frames, sim = 0.3, floor = 0.25, gap = 3) {
     let dot = 0, nv = 0, nc = 0;
     if (cur) for (let i = 0; i < v.length; i++) { dot += v[i] * cur[i]; nv += v[i] * v[i]; nc += cur[i] * cur[i]; }
     if (cur && dot / Math.sqrt(nv * nc) >= sim) for (let i = 0; i < v.length; i++) cur[i] += v[i];
-    else { cur = v; events.push(cur); starts.push(t); }
+    else { cur = v; events.push(cur); starts.push(t); peaks.push(0); }
+    peaks[peaks.length - 1] = Math.max(peaks[peaks.length - 1], ...v);
   }
   if (!events.length) return [];
   const col = assign(events);
@@ -361,7 +373,9 @@ function decodeRiffle(frames, sim = 0.3, floor = 0.25, gap = 3) {
   // otherwise a stray repeat of one card would claim another card on next to no evidence
   events.forEach((e, i) => {
     const s = col[i] >= 0 ? e[col[i]] : 0;
-    if (s > 0 && s >= 0.2 * Math.max(...e)) out.push({ t: starts[i], card: names[col[i]] });
+    // and the event must be read with some confidence somewhere (EVENT_PEAK): two frames at
+    // 0.25-0.27 are the model's background guess (3S), not a card
+    if (s > 0 && s >= 0.2 * Math.max(...e) && peaks[i] >= EVENT_PEAK) out.push({ t: starts[i], card: names[col[i]] });
   });
   const taken = new Set(out.map(o => o.card)), glimpse = new Map();
   const tops = new Map();   // frames in which each card is the top read
@@ -381,7 +395,7 @@ function decodeRiffle(frames, sim = 0.3, floor = 0.25, gap = 3) {
   });
   // the blurred card is the one leaving, so it goes before the card arriving in that frame
   for (const [card, g] of glimpse) out.push({ t: g.t - 0.5, card });
-  return out.sort((p, q) => p.t - q.t || (p.card < q.card ? -1 : 1)).map(o => o.card);
+  return out.sort((p, q) => p.t - q.t || (p.card < q.card ? -1 : 1));
 }
 
 // Riffle over? Feed it each frame's scores and time; true once the riffle has clearly
@@ -910,7 +924,7 @@ function describeVideo(info) {
 }
 
 window.LocalDetect = { SPOTS: 2, videoSettings, saveVideoSettings, videoInfo, describeVideo, FAST_DECODE: false, load, readVideo, detectCanvas, collapse, NAMES, debugImage, RIFFLE_MODELS,
-                       mosaicRead, decodeRiffle, assign, eachFrame, eachFrameBySeek, photoKeeper, riffleEnd, eachFrameDecoded };
+                       mosaicRead, decodeRiffle, decodeRiffleTimed, assign, eachFrame, eachFrameBySeek, photoKeeper, riffleEnd, eachFrameDecoded };
 
 /* ── Optional UI: pick a video, read it with the local model ── */
 function mountUI() {
