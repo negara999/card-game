@@ -614,6 +614,35 @@ async function eachFrameDecoded(video, duration, fn) {
   return true;
 }
 
+// Every frame's start time, in seconds from the first frame, read from the file's sample
+// table (mp4/mov, no decoding); null when the file cannot be parsed. Phones record
+// variable frame rate, so the frames are not evenly spaced.
+async function frameTimes(video) {
+  const url = video.currentSrc || video.src;
+  if (!url) return null;
+  try {
+    if (!window.MP4Box) await loadScript(MP4BOX_URL);
+    const buf = await (await fetch(url)).arrayBuffer();
+    const file = MP4Box.createFile();
+    const info = await new Promise((resolve, reject) => {
+      file.onReady = resolve;
+      file.onError = reject;
+      buf.fileStart = 0;
+      file.appendBuffer(buf);
+      file.flush();
+    });
+    const track = info.videoTracks && info.videoTracks[0];
+    if (!track) return null;
+    const samples = file.getTrackById(track.id).samples || [];
+    const times = samples.map(s => s.cts / s.timescale).sort((a, b) => a - b);
+    if (times.length < 2) return null;
+    return times.map(x => x - times[0]);
+  } catch (e) {
+    console.warn('Could not read frame timing, seeking in 1/480 s steps:', e.message || e);
+    return null;
+  }
+}
+
 async function eachFrame(video, duration, fn) {
   // Off by default: about 2x faster on 4K, but its pixels differ from the <video> element's
   // by 1 brightness step, which reorders borderline reads (14.mp4: 36 right instead of 38).
@@ -630,14 +659,29 @@ async function eachFrame(video, duration, fn) {
     inflight = Promise.resolve(fn(canvas, at)).then(r => { if (r === false) stopped = true; });
     return true;
   };
-  // half-frame steps: fixed 1/60 s steps skip or repeat frames when the clip is not exactly
-  // 60 fps; repeats are dropped by frameReader
+  // Without playback, seek to every frame. With the file's frame times, aim at the middle of
+  // each frame (one seek per frame, any frame rate); a seek that still shows the previous
+  // frame is retried further in. Without them, seek in 1/480 s steps. (A fixed 1/120 s step
+  // read only half of a 240 fps clip.) Repeats are dropped by frameReader.
   const play = 'requestVideoFrameCallback' in HTMLVideoElement.prototype &&
     video.videoWidth * video.videoHeight > PLAY_PIXELS;
   if (!play) {
-    for (; t < duration && !stopped; t += 1 / 120) {
-      await seekTo(video, t);
-      await visit(t);
+    const times = await frameTimes(video);
+    if (times) {
+      for (let i = 0; i < times.length && !stopped; i++) {
+        const start = times[i], end = i + 1 < times.length ? times[i + 1] : start + (start - times[i - 1]);
+        if (start >= duration) break;
+        await seekTo(video, (start + end) / 2);
+        if (!await visit(start) && !stopped) {
+          await seekTo(video, start + (end - start) * 0.85);
+          await visit(start);
+        }
+      }
+    } else {
+      for (; t < duration && !stopped; t += 1 / 480) {
+        await seekTo(video, t);
+        await visit(t);
+      }
     }
     await inflight;
     return;
