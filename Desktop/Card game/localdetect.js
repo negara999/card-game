@@ -450,6 +450,20 @@ async function seekTo(video, t) {
 // Frames are read at most READ_WIDTH wide: the riffle model was trained on 960x540 frames,
 // and reading 720p at full size adds suit misreads on blurred frames.
 const READ_WIDTH = 960;
+
+// Task 3: video settings picked with the header buttons (0 = Auto).
+//   fps: frames per second to analyse; lower than the file's own rate skips frames (faster,
+//        can miss cards), higher cannot add frames the file does not have.
+//   res: short side, in pixels, frames are read at (no upscaling); Auto = READ_WIDTH wide,
+//        the size the riffle model was trained on.
+const videoSettings = { fps: 0, res: 0 };
+try { Object.assign(videoSettings, JSON.parse(localStorage.getItem('videoSettings') || '{}')); } catch {}
+function saveVideoSettings() {
+  try { localStorage.setItem('videoSettings', JSON.stringify(videoSettings)); } catch {}
+}
+function readScale(w, h) {
+  return videoSettings.res ? Math.min(1, videoSettings.res / Math.min(w, h)) : Math.min(1, READ_WIDTH / w);
+}
 // Seeking to each frame makes the browser decode from the last keyframe: cheap for 720p
 // (~30 ms) but slow for 4K (~125 ms). Above PLAY_PIXELS, play the video at PLAY_RATE
 // instead, pausing on every frame (requestVideoFrameCallback) while it is grabbed: frames
@@ -462,7 +476,7 @@ const PLAY_RATE = 0.125, PLAY_PIXELS = 1920 * 1080;
 // Two canvases used in turn: the next frame is drawn into one while the previous one is
 // still being read from the other (eachFrame keeps at most one read in flight).
 function frameReader(video) {
-  const z = Math.min(1, READ_WIDTH / video.videoWidth);
+  const z = readScale(video.videoWidth, video.videoHeight);
   const canvases = [0, 1].map(() => {
     const c = document.createElement('canvas');
     c.width = Math.round(video.videoWidth * z); c.height = Math.round(video.videoHeight * z);
@@ -538,7 +552,7 @@ async function eachFrameDecoded(video, duration, fn) {
   const rot = (Math.round(Math.atan2(m[1], m[0]) * 180 / Math.PI) + 360) % 360;
   const W = track.video.width, H = track.video.height;
   const dispW = rot % 180 ? H : W, dispH = rot % 180 ? W : H;
-  const z = Math.min(1, READ_WIDTH / dispW);
+  const z = readScale(dispW, dispH);
   const canvases = [0, 1].map(() => {
     const c = document.createElement('canvas');
     c.width = Math.round(dispW * z); c.height = Math.round(dispH * z);
@@ -617,9 +631,14 @@ async function eachFrameDecoded(video, duration, fn) {
 // Every frame's start time, in seconds from the first frame, read from the file's sample
 // table (mp4/mov, no decoding); null when the file cannot be parsed. Phones record
 // variable frame rate, so the frames are not evenly spaced.
-async function frameTimes(video) {
+const frameTimesCache = new Map();
+function frameTimes(video) {
   const url = video.currentSrc || video.src;
-  if (!url) return null;
+  if (!url) return Promise.resolve(null);
+  if (!frameTimesCache.has(url)) frameTimesCache.set(url, readFrameTimes(url));
+  return frameTimesCache.get(url);
+}
+async function readFrameTimes(url) {
   try {
     if (!window.MP4Box) await loadScript(MP4BOX_URL);
     const buf = await (await fetch(url)).arrayBuffer();
@@ -643,7 +662,24 @@ async function frameTimes(video) {
   }
 }
 
-async function eachFrame(video, duration, fn) {
+async function eachFrame(video, duration, fnAll) {
+  // Task 3: with a chosen fps, analyse only frames at least 1/fps apart (others are skipped).
+  // At or above the file's own rate nothing is skipped; the tolerance is half a file frame,
+  // so phone timestamp jitter does not drop or double frames.
+  let fn = fnAll;
+  if (videoSettings.fps > 0) {
+    const times = await frameTimes(video);
+    const fileFps = times && times.length > 1 ? (times.length - 1) / times[times.length - 1] : 0;
+    if (!fileFps || videoSettings.fps < fileFps * 0.9) {
+      const gap = 1 / videoSettings.fps, tol = fileFps ? 0.5 / fileFps : gap / 10;
+      let next = -Infinity;
+      fn = (canvas, t) => {
+        if (t < next - tol) return undefined;
+        next = t + gap;
+        return fnAll(canvas, t);
+      };
+    }
+  }
   // Off by default: about 2x faster on 4K, but its pixels differ from the <video> element's
   // by 1 brightness step, which reorders borderline reads (14.mp4: 36 right instead of 38).
   if (LocalDetect.FAST_DECODE && await eachFrameDecoded(video, duration, fn)) return;
@@ -814,7 +850,8 @@ async function readVideo(url, opts = {}) {
       perFrame.push({ t, card: hit ? name : null, score: hit ? scores[name] : 0, scores });
       if (over(scores, t)) return false;   // riffle done: skip the rest
     });
-    return { sequence: decodeRiffle(perFrame.map(f => f.scores)), frames: perFrame };
+    const info = await videoInfo(video);
+    return { sequence: decodeRiffle(perFrame.map(f => f.scores)), frames: perFrame, info, about: describeVideo(info) };
   }
   for (let t = 0; t <= duration; t += step) {
     await seekTo(video, t);
@@ -848,7 +885,31 @@ async function debugImage(url, conf = 0.05) {
            top: dets.slice(0, 5).map(x => ({ name: x.name, score: x.score })) };
 }
 
-window.LocalDetect = { SPOTS: 2, FAST_DECODE: false, load, readVideo, detectCanvas, collapse, NAMES, debugImage, RIFFLE_MODELS,
+// Task 3: the file's real properties, and a one-line summary against the chosen settings.
+async function videoInfo(video) {
+  const times = await frameTimes(video);
+  const w = video.videoWidth, h = video.videoHeight;
+  const info = { width: w, height: h, short: Math.min(w, h), frames: null, fps: null };
+  if (times && times.length > 1) {
+    info.frames = times.length;
+    info.fps = (times.length - 1) / times[times.length - 1];
+  }
+  return info;
+}
+function describeVideo(info) {
+  const parts = [`File: ${info.short}p` + (info.fps ? ` · ${Math.round(info.fps)} fps · ${info.frames} frames` : '')];
+  const fps = videoSettings.fps, res = videoSettings.res;
+  const readFps = fps && info.fps ? Math.min(fps, info.fps) : (fps || info.fps);
+  const readRes = res ? Math.min(res, info.short) : Math.round(info.short * readScale(info.width, info.height));
+  parts.push(`Reading: ${readFps ? Math.round(readFps) + ' fps' : 'every frame'}, ${readRes}p`);
+  if (fps && info.fps && fps > info.fps * 1.1) {
+    parts.push(`⚠ the file is only ${Math.round(info.fps)} fps, so ${fps} fps is not possible: record at ${fps} fps and send the original file (cable, Quick Share), not through WhatsApp/Messenger`);
+  }
+  if (res && res > info.short) parts.push(`⚠ the file is only ${info.short}p`);
+  return parts.join('  ·  ');
+}
+
+window.LocalDetect = { SPOTS: 2, videoSettings, saveVideoSettings, videoInfo, describeVideo, FAST_DECODE: false, load, readVideo, detectCanvas, collapse, NAMES, debugImage, RIFFLE_MODELS,
                        mosaicRead, decodeRiffle, assign, eachFrame, eachFrameBySeek, photoKeeper, riffleEnd, eachFrameDecoded };
 
 /* ── Optional UI: pick a video, read it with the local model ── */
@@ -861,6 +922,35 @@ function mountUI() {
     'background:#111;color:#eee;border:1px solid #444;border-radius:6px;font:13px monospace;display:none;z-index:9999';
   document.body.appendChild(out);
   const show = (msg) => { out.textContent = msg; out.style.display = 'block'; };
+
+  // Task 3: FPS / resolution buttons used by both video uploads (Video and Riffle Video).
+  const bar = document.createElement('div');
+  bar.className = 'video-settings';
+  const groups = [
+    { key: 'fps', label: 'FPS', options: [[0, 'Auto'], [240, '240'], [120, '120'], [60, '60']],
+      tip: 'Frames per second to analyse. Auto = every frame in the file. Lower = faster but can miss cards; higher than the file has cannot add frames.' },
+    { key: 'res', label: 'Res', options: [[0, 'Auto'], [1080, '1080p'], [720, '720p']],
+      tip: 'Size each frame is read at. Auto = 960 px wide, what the card model was trained on (recommended). Never upscales.' },
+  ];
+  for (const g of groups) {
+    const wrap = document.createElement('div');
+    wrap.className = 'video-settings-group';
+    wrap.title = g.tip;
+    wrap.innerHTML = `<span>${g.label}:</span>`;
+    for (const [value, text] of g.options) {
+      const b = document.createElement('button');
+      b.className = 'vs-btn' + (videoSettings[g.key] === value ? ' active' : '');
+      b.textContent = text;
+      b.addEventListener('click', () => {
+        videoSettings[g.key] = value;
+        saveVideoSettings();
+        wrap.querySelectorAll('button').forEach(x => x.classList.toggle('active', x === b));
+      });
+      wrap.appendChild(b);
+    }
+    bar.appendChild(wrap);
+  }
+  header.appendChild(bar);
 
   const readers = [
     { id: 'riffle', label: '&#128247; Riffle Video', title: 'Read cards from a riffle video with the offline riffle model.\nFilming tips: 1080p or 720p at 120 fps reads 4-8x faster than 4K; keep every card corner (rank + suit) in view, not under the thumb; good light; keep this tab open while it reads.',
@@ -893,9 +983,9 @@ function mountUI() {
         const url = URL.createObjectURL(file);
         const res = await readVideo(url, r.opts);
         setTimeout(() => URL.revokeObjectURL(url), 5000);
-        show(res.sequence.length
+        show((res.sequence.length
           ? 'Local read (' + res.sequence.length + '): ' + res.sequence.join(' ')
-          : 'Local read: no cards found');
+          : 'Local read: no cards found') + (res.about ? '\n' + res.about : ''));
       } catch (e) {
         show('Local read failed: ' + e.message);
       }

@@ -1154,3 +1154,21 @@ header h1 {
 
 .scanner-actions { display: flex; gap: 8px; justify-content: flex-end; }
 .scanner-actions .preset-btn { padding: 8px 14px; font-size: 0.9rem; }
+
+/* ── Task 3: video FPS / resolution buttons (localdetect.js) ── */
+.video-settings { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.video-settings-group { display: flex; align-items: center; gap: 4px; font-size: 0.8rem; color: #aaa; }
+.vs-btn {
+  background: rgba(255,255,255,0.08);
+  color: #aaa;
+  border: 1px solid rgba(255,255,255,0.15);
+  border-radius: 5px;
+  padding: 3px 8px;
+  font-size: 0.75rem;
+  font-family: 'Georgia', serif;
+  cursor: pointer;
+}
+.vs-btn:hover { background: rgba(255,255,255,0.15); color: #eee; }
+.vs-btn.active { background: #e94560; color: white; border-color: #e94560; }
+#local-read-result { white-space: pre-wrap; }
+#scanner-msg { white-space: pre-line; }
