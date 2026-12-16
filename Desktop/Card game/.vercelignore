@@ -1,0 +1,11 @@
+# Not needed at runtime — keep deploys small
+ml/
+tools/
+videos/
+photos/
+models/cardnet.onnx
+CLAUDE.md
+.DS_Store
+
+# Android app project (separate, not part of the site)
+CardGameAndroid/
