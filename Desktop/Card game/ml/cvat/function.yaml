@@ -1,0 +1,91 @@
+metadata:
+  name: cvat-card-reader
+  namespace: cvat
+  annotations:
+    name: Card reader (cards_riffle.onnx)
+    type: detector
+    spec: |
+      [
+        { "id": 0,  "name": "AS",  "type": "rectangle" },
+        { "id": 1,  "name": "AH",  "type": "rectangle" },
+        { "id": 2,  "name": "AC",  "type": "rectangle" },
+        { "id": 3,  "name": "AD",  "type": "rectangle" },
+        { "id": 4,  "name": "2S",  "type": "rectangle" },
+        { "id": 5,  "name": "2H",  "type": "rectangle" },
+        { "id": 6,  "name": "2C",  "type": "rectangle" },
+        { "id": 7,  "name": "2D",  "type": "rectangle" },
+        { "id": 8,  "name": "3S",  "type": "rectangle" },
+        { "id": 9,  "name": "3H",  "type": "rectangle" },
+        { "id": 10, "name": "3C",  "type": "rectangle" },
+        { "id": 11, "name": "3D",  "type": "rectangle" },
+        { "id": 12, "name": "4S",  "type": "rectangle" },
+        { "id": 13, "name": "4H",  "type": "rectangle" },
+        { "id": 14, "name": "4C",  "type": "rectangle" },
+        { "id": 15, "name": "4D",  "type": "rectangle" },
+        { "id": 16, "name": "5S",  "type": "rectangle" },
+        { "id": 17, "name": "5H",  "type": "rectangle" },
+        { "id": 18, "name": "5C",  "type": "rectangle" },
+        { "id": 19, "name": "5D",  "type": "rectangle" },
+        { "id": 20, "name": "6S",  "type": "rectangle" },
+        { "id": 21, "name": "6H",  "type": "rectangle" },
+        { "id": 22, "name": "6C",  "type": "rectangle" },
+        { "id": 23, "name": "6D",  "type": "rectangle" },
+        { "id": 24, "name": "7S",  "type": "rectangle" },
+        { "id": 25, "name": "7H",  "type": "rectangle" },
+        { "id": 26, "name": "7C",  "type": "rectangle" },
+        { "id": 27, "name": "7D",  "type": "rectangle" },
+        { "id": 28, "name": "8S",  "type": "rectangle" },
+        { "id": 29, "name": "8H",  "type": "rectangle" },
+        { "id": 30, "name": "8C",  "type": "rectangle" },
+        { "id": 31, "name": "8D",  "type": "rectangle" },
+        { "id": 32, "name": "9S",  "type": "rectangle" },
+        { "id": 33, "name": "9H",  "type": "rectangle" },
+        { "id": 34, "name": "9C",  "type": "rectangle" },
+        { "id": 35, "name": "9D",  "type": "rectangle" },
+        { "id": 36, "name": "10S", "type": "rectangle" },
+        { "id": 37, "name": "10H", "type": "rectangle" },
+        { "id": 38, "name": "10C", "type": "rectangle" },
+        { "id": 39, "name": "10D", "type": "rectangle" },
+        { "id": 40, "name": "JS",  "type": "rectangle" },
+        { "id": 41, "name": "JH",  "type": "rectangle" },
+        { "id": 42, "name": "JC",  "type": "rectangle" },
+        { "id": 43, "name": "JD",  "type": "rectangle" },
+        { "id": 44, "name": "QS",  "type": "rectangle" },
+        { "id": 45, "name": "QH",  "type": "rectangle" },
+        { "id": 46, "name": "QC",  "type": "rectangle" },
+        { "id": 47, "name": "QD",  "type": "rectangle" },
+        { "id": 48, "name": "KS",  "type": "rectangle" },
+        { "id": 49, "name": "KH",  "type": "rectangle" },
+        { "id": 50, "name": "KC",  "type": "rectangle" },
+        { "id": 51, "name": "KD",  "type": "rectangle" }
+      ]
+spec:
+  description: Card index detector (cards_riffle.onnx) for CVAT auto-annotation
+  runtime: 'python:3.10'
+  handler: main:handler
+  eventTimeout: 60s
+  build:
+    image: cvat-card-reader
+    baseImage: ubuntu:22.04
+
+    directives:
+      preCopy:
+        - kind: RUN
+          value: apt-get update && apt-get install --no-install-recommends -y python3-pip python-is-python3 && rm -rf /var/lib/apt/lists/*
+        - kind: RUN
+          value: pip install --no-cache-dir onnxruntime opencv-python-headless pillow numpy && pip download --no-deps -d /opt/nuclio/whl msgpack==1.1.0
+
+  triggers:
+    myHttpTrigger:
+      numWorkers: 1
+      kind: 'http'
+      workerAvailabilityTimeoutMilliseconds: 10000
+      attributes:
+        maxRequestBodySize: 33554432 # 32MB
+
+  platform:
+    attributes:
+      restartPolicy:
+        name: always
+        maximumRetryCount: 3
+      mountMode: volume
