@@ -2,3 +2,6 @@
 .DS_Store
 __pycache__/
 *.pyc
+
+# CVAT function build copy of the model
+ml/cvat/model/

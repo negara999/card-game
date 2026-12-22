@@ -22,6 +22,8 @@ Deployed on Vercel with HTTP Basic auth (`middleware.js`) and no-cache headers.
 - `localdetect.js` — offline video reader (onnxruntime-web + `models/cards_real.onnx`)
 - `style.css` — styling
 - `ml/` — Python training/eval scripts (not needed at runtime)
+- `ml/cvat/` — Nuclio function so CVAT auto-annotates card indexes with
+  `cards_riffle.onnx`; `deploy.sh` installs it, `annotate.py` tests locally
 - `models/` — exported ONNX models (`cards_real.onnx`, `cards_yolo.onnx`, `cardnet.onnx`)
 
 ## Local detection (`localdetect.js`)
