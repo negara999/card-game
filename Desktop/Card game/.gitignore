@@ -5,3 +5,11 @@ __pycache__/
 
 # CVAT function build copy of the model
 ml/cvat/model/
+
+# local only: too big for git or generated
+CardGameAndroid/
+videos/
+ml/riffle/train.log
+ml/riffle/data/new/*.jpg
+ml/riffle/data/new/*.txt
+ml/riffle/.scratch/

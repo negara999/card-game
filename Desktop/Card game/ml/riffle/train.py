@@ -23,8 +23,8 @@ def scratch_dirs():
     """Move every temp/scratch write off C: (a full C: + its pagefile already
     killed several training runs with MemoryError / I/O-on-closed-file). Uses a
     folder on the same drive as this script, so a lone C: machine is unchanged."""
-    drive = os.path.splitdrive(HERE)[0] or 'C'
-    scratch = os.path.join(drive + os.sep, 'tmp-riffle')
+    drive = os.path.splitdrive(HERE)[0]   # '' on macOS / Linux: no drive letters there
+    scratch = os.path.join(drive + os.sep, 'tmp-riffle') if drive else os.path.join(HERE, '.scratch')
     os.makedirs(scratch, exist_ok=True)
     os.environ['TMP'] = os.environ['TEMP'] = os.environ['TMPDIR'] = scratch
     os.environ['TORCH_HOME'] = os.path.join(scratch, 'torch')   # hub weights
