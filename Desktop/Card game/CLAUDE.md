@@ -83,8 +83,16 @@ or open via `file://`).
   is mostly a 6/9-style shadow); a glimpse is skipped when the frame also reads
   another suit of the same rank (two same-rank cards blurring past each other);
   a weak frame (< `SURE` = 0.5) sandwiched between two frames of the same other
-  card is that card blurring, so it is dropped. Frames are read at most 960 px
+  card is that card blurring, so it is dropped. A weak top read inside another
+  card's event is that card's shadow too (9H read as 8H for two frames in
+  `imp.mp4`), so it does not become a glimpse. Frames are read at most 960 px
   wide (`READ_WIDTH`), the size the model was trained on.
+- **Photos under the video / "Save photos to folder":** `decodeRiffleTimed`
+  returns each card's event frames (`{t, card, first, last}`), and the photo of
+  a decoded card is taken from its own sighting (`photos.get(card, first, last)`),
+  not the highest-confidence crop read as that name anywhere in the video. A
+  misread elsewhere (e.g. frame 47's 8D read as 3D) can therefore no longer stand
+  in for the real card in `/shown` or in the UI. `/all` still keeps every sighting.
 - **Verified on `videos/` (whole videos, every frame):** 100% precision, 100%
   recall (185 cards over 4 distinct clips; 4/6/7.mp4 are copies of 3/1/2.mp4),
   both in headless Chrome (the app's own `readVideo`) and in Python. Re-check

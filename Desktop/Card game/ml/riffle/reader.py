@@ -103,7 +103,7 @@ def decode(frames, sim=.3, floor=.25, gap=3):
     frames = [{} if top[t] and frames[t][top[t]] < SURE and 0 < t < len(frames) - 1
               and top[t - 1] == top[t + 1] not in (None, top[t]) else s for t, s in enumerate(frames)]
     names = sorted({n for s in frames for n in s})
-    events, starts, peaks, cur, quiet = [], [], [], None, 0
+    events, starts, ends, peaks, cur, quiet = [], [], [], [], None, 0
     for t, s in enumerate(frames):
         if not s or max(s.values()) < floor:
             quiet += 1
@@ -117,15 +117,18 @@ def decode(frames, sim=.3, floor=.25, gap=3):
             cur = v
             events.append(cur)
             starts.append(t)
+            ends.append(t)
             peaks.append(0.)
+        ends[-1] = t
         peaks[-1] = max(peaks[-1], v.max())
     if not events:
         return []
     M = np.array(events)
     # a fallback card needs real support in its event (>= 20% of the event's best score):
     # otherwise a stray repeat of one card would claim another card on next to no evidence
-    out = [(starts[i], names[j]) for i, j in enumerate(assign(M))
-           if j >= 0 and 0 < M[i, j] >= .2 * M[i].max() and peaks[i] >= EVENT_PEAK]
+    kept = [(starts[i], ends[i], names[j]) for i, j in enumerate(assign(M))
+            if j >= 0 and 0 < M[i, j] >= .2 * M[i].max() and peaks[i] >= EVENT_PEAK]
+    out = [(a, c) for a, _, c in kept]
     taken, glimpse = {c for _, c in out}, {}
     tops = {}                   # frames in which each card is the top read
     for s in frames:
@@ -136,6 +139,10 @@ def decode(frames, sim=.3, floor=.25, gap=3):
         if not s:
             continue
         c = max(s, key=s.get)   # only a frame's top read: a runner-up is mostly its shadow (6/9)
+        # a weak read of another card inside a card's event is that card's shadow (9H read as
+        # 8H for two frames); a real second card held during an event is read at SURE or more
+        if s[c] < SURE and any(a <= t <= b and k != c for a, b, k in kept):
+            continue
         # a frame that also reads another suit of the same rank is a blur of two
         # same-rank cards passing each other: the rank is sure, the suit is a guess.
         # Not when the card tops several frames: then two cards of that rank are both in view
@@ -168,4 +175,6 @@ if __name__ == '__main__':
     assert decode([n] * 5 + [h] * 4 + [{'5D': .9}] * 3) == ['9S', '9H', '5D']
     c = {'AC': .9}
     assert decode([b, b, {'AH': .27, 'AD': .04}, c, c]) == ['AS', 'AH', 'AC']   # weak, between two cards
+    shadow = {'8H': .44, '9H': .19}          # 9H blurred for two frames and read as 8H (imp.mp4)
+    assert decode([{'9H': .57}, {'8H': .4, '9H': .39}, shadow, shadow]) == ['9H']
     print('ok')

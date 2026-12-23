@@ -221,7 +221,10 @@ async function mosaicRead(canvas, sink) {
 // Keeps, for every card, the clearest photo of its index seen while reading a video:
 // among crops read as that card with confidence >= MIN_CONF, the one with the highest
 // confidence x sharpness (variance of the Laplacian). Set photos.at to the frame's time
-// before each read; photos.get('AS') -> {canvas, conf, t}.
+// before each read; photos.get('AS') -> {canvas, conf, t}. Given the frame range of a
+// decoded card ({first, last}), photos.get(name, first, last) returns the crop from that
+// card's own sighting instead of the best crop read as name anywhere in the video (a
+// misread elsewhere must not stand in for the real card).
 // MIN_CONF is below the decoder's floor (0.25) so every card it names has a photo, and
 // cards it only glimpsed can be shown too
 const PHOTO = 160, MIN_CONF = 0.1;
@@ -241,9 +244,6 @@ function photoKeeper() {
     }
     return sq / n - (sum / n) ** 2;
   }
-  const crop = document.createElement('canvas');
-  crop.width = crop.height = PHOTO;
-  const cctx = crop.getContext('2d');
   // the index sits at the spot's centre, TARGET px wide: keep the middle half
   const cut = (ctx, mosaic, k) => ctx.drawImage(mosaic, tileX(k) + TILE / 4, tileY(k) + TILE / 4, TILE / 2, TILE / 2, 0, 0, PHOTO, PHOTO);
   // Sightings: the same read at the same place in consecutive frames is one sighting
@@ -267,9 +267,11 @@ function photoKeeper() {
       }
       r.last = keeper.frame; r.x = p.x; r.y = p.y; r.size = p.size;
       if (score > r.score) {
-        cut(cctx, mosaic, k);
-        Object.assign(r, { score, conf, frame: keeper.frame, t: keeper.at, k,
-                           blob: new Promise(res => crop.toBlob(res, 'image/jpeg', 0.85)) });
+        const cv = document.createElement('canvas');
+        cv.width = cv.height = PHOTO;
+        cut(cv.getContext('2d'), mosaic, k);
+        Object.assign(r, { score, conf, frame: keeper.frame, t: keeper.at, k, canvas: cv,
+                           blob: new Promise(res => cv.toBlob(res, 'image/jpeg', 0.85)) });
       }
     },
     offer(mosaic, k, name, conf) {
@@ -283,7 +285,21 @@ function photoKeeper() {
       cut(c.getContext('2d'), mosaic, k);
       best.set(name, { canvas: c, conf, score, t: keeper.at, frame: keeper.frame, k });
     },
-    get: name => best.get(name),
+    // no frame range: the best crop read as name anywhere; with one, the best crop of
+    // that name inside the decoded card's frames, else the best crop of whatever was
+    // read at that spot during them (e.g. a fallback card the model never named itself)
+    get(name, first, last) {
+      if (first !== undefined && last !== undefined) {
+        let own = null, near = null;
+        for (const r of keeper.all) {
+          if (r.last < first || r.first > last) continue;
+          if (r.name === name) { if (!own || r.score > own.score) own = r; }
+          else if (!near || r.score > near.score) near = r;
+        }
+        if (own || near) return own || near;
+      }
+      return best.get(name);
+    },
     names: () => [...best.keys()],
   };
   return keeper;
@@ -337,7 +353,9 @@ function decodeRiffle(frames, sim, floor, gap) {
   return decodeRiffleTimed(frames, sim, floor, gap).map(o => o.card);
 }
 
-// Same, with each card's frame index ({t, card}), for placing empty slots.
+// Same, with each card's position ({t, card, first, last}: t is the frame index used for
+// ordering, first..last the frames of the event or glimpse it came from), for placing
+// empty slots and picking the card's own photo.
 function decodeRiffleTimed(frames, sim = 0.3, floor = 0.25, gap = 3) {
   // After the riffle's last sure read, nothing but fingers and the deck's edge is in view:
   // weak reads there are noise (imp.mp4 added 4S 2C 3S from such frames), so drop them.
@@ -350,7 +368,7 @@ function decodeRiffleTimed(frames, sim = 0.3, floor = 0.25, gap = 3) {
   frames = frames.map((f, t) => (top[t] && f[top[t]] < SURE && t > 0 && t < frames.length - 1 &&
     top[t - 1] !== null && top[t - 1] === top[t + 1] && top[t - 1] !== top[t]) ? {} : f);
   const names = [...new Set(frames.flatMap(f => Object.keys(f)))].sort();
-  const events = [], starts = [], peaks = [];
+  const events = [], starts = [], ends = [], peaks = [];
   let cur = null, quiet = 0;
   for (let t = 0; t < frames.length; t++) {
     const f = frames[t];
@@ -363,19 +381,23 @@ function decodeRiffleTimed(frames, sim = 0.3, floor = 0.25, gap = 3) {
     let dot = 0, nv = 0, nc = 0;
     if (cur) for (let i = 0; i < v.length; i++) { dot += v[i] * cur[i]; nv += v[i] * v[i]; nc += cur[i] * cur[i]; }
     if (cur && dot / Math.sqrt(nv * nc) >= sim) for (let i = 0; i < v.length; i++) cur[i] += v[i];
-    else { cur = v; events.push(cur); starts.push(t); peaks.push(0); }
+    else { cur = v; events.push(cur); starts.push(t); ends.push(t); peaks.push(0); }
+    ends[ends.length - 1] = t;
     peaks[peaks.length - 1] = Math.max(peaks[peaks.length - 1], ...v);
   }
   if (!events.length) return [];
   const col = assign(events);
-  const out = [];
+  const out = [], kept = [];   // kept: {first, last, card} of every event that named a card
   // a fallback card needs real support in its event (>= 20% of the event's best score):
   // otherwise a stray repeat of one card would claim another card on next to no evidence
   events.forEach((e, i) => {
     const s = col[i] >= 0 ? e[col[i]] : 0;
     // and the event must be read with some confidence somewhere (EVENT_PEAK): two frames at
     // 0.25-0.27 are the model's background guess (3S), not a card
-    if (s > 0 && s >= 0.2 * Math.max(...e) && peaks[i] >= EVENT_PEAK) out.push({ t: starts[i], card: names[col[i]] });
+    if (s > 0 && s >= 0.2 * Math.max(...e) && peaks[i] >= EVENT_PEAK) {
+      out.push({ t: starts[i], card: names[col[i]], first: starts[i], last: ends[i] });
+      kept.push({ first: starts[i], last: ends[i], card: names[col[i]] });
+    }
   });
   const taken = new Set(out.map(o => o.card)), glimpse = new Map();
   const tops = new Map();   // frames in which each card is the top read
@@ -386,6 +408,9 @@ function decodeRiffleTimed(frames, sim = 0.3, floor = 0.25, gap = 3) {
   frames.forEach((f, t) => {
     const c = topRead(f);   // only a frame's top read: a runner-up is mostly its shadow (6/9)
     if (c === null) return;
+    // a weak read of another card inside a card's event is that card's shadow (9H read as
+    // 8H for two frames); a real second card held during an event is read at SURE or more
+    if (f[c] < SURE && kept.some(k => k.first <= t && t <= k.last && k.card !== c)) return;
     // a frame that also reads another suit of the same rank is a blur of two
     // same-rank cards passing each other: the rank is sure, the suit is a guess.
     // Not when the card tops several frames: then two cards of that rank are both in view
@@ -394,7 +419,7 @@ function decodeRiffleTimed(frames, sim = 0.3, floor = 0.25, gap = 3) {
     if (!taken.has(c) && f[c] >= floor && f[c] > (glimpse.has(c) ? glimpse.get(c).conf : 0)) glimpse.set(c, { conf: f[c], t });
   });
   // the blurred card is the one leaving, so it goes before the card arriving in that frame
-  for (const [card, g] of glimpse) out.push({ t: g.t - 0.5, card });
+  for (const [card, g] of glimpse) out.push({ t: g.t - 0.5, card, first: g.t, last: g.t });
   return out.sort((p, q) => p.t - q.t || (p.card < q.card ? -1 : 1));
 }
 
