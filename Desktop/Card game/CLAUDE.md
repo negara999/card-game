@@ -93,9 +93,12 @@ or open via `file://`).
   not the highest-confidence crop read as that name anywhere in the video. A
   misread elsewhere (e.g. frame 47's 8D read as 3D) can therefore no longer stand
   in for the real card in `/shown` or in the UI. `/all` still keeps every sighting.
-- **Verified on `videos/` (whole videos, every frame):** 100% precision, 100%
-  recall (185 cards over 4 distinct clips; 4/6/7.mp4 are copies of 3/1/2.mp4),
-  both in headless Chrome (the app's own `readVideo`) and in Python. Re-check
+- **Verified on `videos/` (whole videos, every frame), current model**
+  (`train.py` with imp.mp4 labels, then `finetune.py --clips 14,15`): 95.1%
+  precision, 88.8% recall overall. 1/3/4/5/6.mp4 exact; 2/7.mp4 add one AD;
+  14.mp4 30/45, imp.mp4 25/42, 15.mp4 9/26 (these three are in training, so
+  this flatters them; they need more labelled frames). The previous model read
+  1-7.mp4 exactly but only 16/42 of imp.mp4 and 2/26 of 15.mp4. Re-check
   with `ml/riffle/.venv/bin/python ml/riffle/score_videos.py`; the truth is
   `ml/riffle/data/video_truth.json`. The labelled frames (`data/real`,
   `data/test`) skip cards seen in only one frame, so do not score whole videos
