@@ -1172,3 +1172,9 @@ header h1 {
 .vs-btn.active { background: #e94560; color: white; border-color: #e94560; }
 #local-read-result { white-space: pre-wrap; }
 #scanner-msg { white-space: pre-line; }
+
+/* STOP while a video is being read: keeps the cards read so far */
+.scanner-actions .scanner-stop { background: #c62828; border-color: #c62828; color: #fff; font-weight: 700; margin-right: auto; }
+.scanner-actions .scanner-stop:hover:not(:disabled) { background: #e53935; }
+.scanner-actions .scanner-stop:disabled { opacity: 0.6; cursor: default; }
+.scanner-actions .scanner-stop[hidden] { display: none; }
