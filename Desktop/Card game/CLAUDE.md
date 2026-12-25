@@ -112,6 +112,13 @@ or open via `file://`).
   scores) and fall back to wasm (~330 ms/frame). Do not go back to ort 1.18: its
   WebGPU backend calls `adapter.requestAdapterInfo`, which current Chrome removed.
   The Scan dialog's Video upload (`scanner.js`) uses this reader too.
+  It reads the video **backwards** (`eachFrame(..., { reverse: true })`, seeking from
+  the last frame), so cards arrive in Custom Table order (top first). The red **STOP**
+  button ends the read early: the cards read so far are shown and go into the table.
+  The decoder still gets frames in time order (reversed copy) and its frame ranges
+  are mapped back to reading indices for the photos. After STOP a blurred card can
+  decode differently than in a full read (the no-repeat rule sees fewer cards;
+  imp.mp4: 10D read as 6D when stopped at 51%).
 - Limit: a card that falls stuck to its neighbour shows in no frame at 60 fps
   and cannot be read; record slower riffles or at 120/240 fps.
 - Older `models/cards_yolo.onnx` does not generalise to the example videos;

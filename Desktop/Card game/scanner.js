@@ -107,6 +107,7 @@ overlay.innerHTML = `
       <div id="scanner-added"></div>
     </div>
     <div class="scanner-actions">
+      <button class="preset-btn scanner-stop" id="scanner-stop" hidden title="Stop reading the video: the cards read so far are shown and go into the Custom Table">STOP</button>
       <button class="preset-btn" id="scanner-key">Change key</button>
       <button class="preset-btn" id="scanner-undo">Undo</button>
       <button class="preset-btn active" id="scanner-close">Done</button>
@@ -462,6 +463,7 @@ async function openScanner() {
 function closeScanner() {
   running = false;
   videoJob++;                       // cancels a video that's still being read
+  stopBtn.hidden = true;
   if (stream) stream.getTracks().forEach(t => t.stop());
   stream = null;
   video.srcObject = null;
@@ -473,6 +475,13 @@ function closeScanner() {
      they first appear (players in rotation up to the Cards limit, then the
      Blank Cards = board), and let Winner Order show who wins. ── */
 let videoJob = 0;
+let stopRequested = false;          // STOP pressed: finish with the cards read so far
+const stopBtn = overlay.querySelector('#scanner-stop');
+stopBtn.addEventListener('click', () => {
+  stopRequested = true;
+  stopBtn.disabled = true;
+  stopBtn.textContent = 'Stopping…';
+});
 
 const fileInput = document.createElement('input');
 fileInput.type = 'file';
@@ -623,6 +632,7 @@ let videoName = 'video';            // for the saved-photos folder name
 async function processVideo(file) {
   videoName = (file && file.name) || 'video';
   const job = ++videoJob;
+  stopRequested = false;
 
   overlay.hidden = false;
   added.innerHTML = '';
@@ -659,6 +669,11 @@ async function processVideo(file) {
   if (about) setMsg(about);
 
   // A riffled card can show in a single frame, so every frame is read.
+  // The video is read backwards, from its end: the Custom Table lists the riffle top to
+  // bottom, which is the reverse of the filmed order, so the cards come in table order and
+  // STOP keeps the top of the table. frames[] is in reading order (time going down);
+  // the decoder wants time order, so it gets the reversed copy, and its frame ranges are
+  // turned back into reading indices (the photos are kept by reading index).
   // shortcut: ~0.7 s per frame in wasm, so minutes per clip; use WebGPU if that matters
   const frames = [];                 // per-frame {card: confidence}
   const photos = LocalDetect.photoKeeper();   // clearest index photo per card
@@ -668,16 +683,27 @@ async function processVideo(file) {
   video.controls = false;            // controls come back when a photo is clicked
   let order = [];                    // card ids in the order shown
   let inferErrors = 0, lastError = '';
+  const forward = () => frames.slice().reverse();
+  const timed = () => {
+    const n = frames.length;
+    return LocalDetect.decodeRiffleTimed(forward())
+      .map(o => ({ ...o, first: n - 1 - o.last, last: n - 1 - o.first }));
+  };
   const decodeNow = () => {
-    order = LocalDetect.decodeRiffle(frames).map(classToCardId).filter(Boolean);
+    order = LocalDetect.decodeRiffle(forward()).map(classToCardId).filter(Boolean);
     // Shown top-to-bottom like the Custom Table (the reader sees the riffle bottom-to-top,
     // so each newly read card goes first and the rest move one place along).
     added.innerHTML = '';
     order.slice().reverse().forEach((id, i) => addChip(id, '', i + 1));
   };
 
+  stopBtn.hidden = false;
+  stopBtn.disabled = false;
+  stopBtn.textContent = 'STOP';
+  let stoppedByUser = null;
   await LocalDetect.eachFrame(video, duration, async (frame, t) => {
     if (job !== videoJob) return false;    // closed or replaced
+    if (stopRequested) { stoppedByUser = t; return false; }
     try {
       photos.at = t;
       photos.frame = frames.length;
@@ -692,14 +718,15 @@ async function processVideo(file) {
     if (job !== videoJob) return false;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     if (frames.length % 15 === 0) decodeNow();
-    setMsg(`Reading video… ${Math.min(100, Math.round((t / duration) * 100))}%  ·  ${order.length} cards found` +
+    setMsg(`Reading video from the end… ${Math.min(100, Math.round(((duration - t) / duration) * 100))}%  ·  ${order.length} cards found  ·  STOP keeps these` +
            (video.videoWidth > 1920 ? '  ·  4K video: 1080p would read faster' : '') +
            (about ? '\n' + about : ''));
-  });
+  }, { reverse: true });
+  if (job === videoJob) stopBtn.hidden = true;
   if (job !== videoJob) return;
   decodeNow();
   // top-to-bottom, like the table; the timed cards pick each photo from its own frames
-  showPhotos(LocalDetect.decodeRiffleTimed(frames).reverse(), photos);
+  showPhotos(timed().reverse(), photos);
 
   // The reader sees the riffle bottom-to-top; the Custom Table shows it
   // top-to-bottom, so reverse the read order.
@@ -717,7 +744,8 @@ async function processVideo(file) {
   const needed = labelCount * cardLimit + 8;
   const toTable = playable.slice(0, needed);
   loadTableFromOrder(toTable);
-  setMsg((stoppedAt !== null ? `Riffle over at ${stoppedAt.toFixed(1)} s of ${duration.toFixed(1)} s, rest skipped. ` : '') +
+  setMsg((stoppedByUser !== null ? `Stopped at ${stoppedByUser.toFixed(1)} s (read from the end, ${duration.toFixed(1)} s): only the cards read so far. ` :
+          stoppedAt !== null ? `Riffle start reached at ${stoppedAt.toFixed(1)} s, rest skipped. ` : '') +
          `Read ${toTable.length} card(s) into the Custom Table (need ${needed} = ` +
          `${labelCount} players × ${cardLimit} + 8). Click a card to cut (it becomes first), ` +
          `then press Start under the table to deal and show the winner.` + (about ? '\n' + about : ''));

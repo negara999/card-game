@@ -434,7 +434,8 @@ function riffleEnd(strong = 0.8, quiet = 0.6, minFrames = 10, minCards = 8) {
   return (scores, t) => {
     const c = topRead(scores);
     if (c !== null && scores[c] >= strong) { last = t; n++; cards.add(c); }
-    return n >= minFrames && cards.size >= minCards && t - last >= quiet;
+    // abs: the video can be read backwards (from its end), then t goes down
+    return n >= minFrames && cards.size >= minCards && Math.abs(t - last) >= quiet;
   };
 }
 
@@ -701,7 +702,10 @@ async function readFrameTimes(url) {
   }
 }
 
-async function eachFrame(video, duration, fnAll) {
+// opts.reverse: visit the frames from the last to the first (by seeking; playback cannot
+// run backwards). fn still gets each frame's own time, so t goes down.
+async function eachFrame(video, duration, fnAll, opts = {}) {
+  const reverse = !!opts.reverse;
   // Task 3: with a chosen fps, analyse only frames at least 1/fps apart (others are skipped).
   // At or above the file's own rate nothing is skipped; the tolerance is half a file frame,
   // so phone timestamp jitter does not drop or double frames.
@@ -711,17 +715,17 @@ async function eachFrame(video, duration, fnAll) {
     const fileFps = times && times.length > 1 ? (times.length - 1) / times[times.length - 1] : 0;
     if (!fileFps || videoSettings.fps < fileFps * 0.9) {
       const gap = 1 / videoSettings.fps, tol = fileFps ? 0.5 / fileFps : gap / 10;
-      let next = -Infinity;
+      let next = reverse ? Infinity : -Infinity;
       fn = (canvas, t) => {
-        if (t < next - tol) return undefined;
-        next = t + gap;
+        if (reverse ? t > next + tol : t < next - tol) return undefined;
+        next = reverse ? t - gap : t + gap;
         return fnAll(canvas, t);
       };
     }
   }
   // Off by default: about 2x faster on 4K, but its pixels differ from the <video> element's
   // by 1 brightness step, which reorders borderline reads (14.mp4: 36 right instead of 38).
-  if (LocalDetect.FAST_DECODE && await eachFrameDecoded(video, duration, fn)) return;
+  if (!reverse && LocalDetect.FAST_DECODE && await eachFrameDecoded(video, duration, fn)) return;
   const draw = frameReader(video);
   let stopped = false, t = 0, inflight = null;
   // Read frame N while the browser fetches frame N+1: fn runs in order, one at a time,
@@ -738,11 +742,26 @@ async function eachFrame(video, duration, fnAll) {
   // each frame (one seek per frame, any frame rate); a seek that still shows the previous
   // frame is retried further in. Without them, seek in 1/480 s steps. (A fixed 1/120 s step
   // read only half of a 240 fps clip.) Repeats are dropped by frameReader.
-  const play = 'requestVideoFrameCallback' in HTMLVideoElement.prototype &&
+  const play = !reverse && 'requestVideoFrameCallback' in HTMLVideoElement.prototype &&
     video.videoWidth * video.videoHeight > PLAY_PIXELS;
   if (!play) {
     const times = await frameTimes(video);
-    if (times) {
+    if (times && reverse) {
+      for (let i = times.length - 1; i >= 0 && !stopped; i--) {
+        const start = times[i], end = i + 1 < times.length ? times[i + 1] : start + (start - times[i - 1]);
+        if (start >= duration) continue;
+        await seekTo(video, (start + end) / 2);
+        if (!await visit(start) && !stopped) {
+          await seekTo(video, start + (end - start) * 0.85);
+          await visit(start);
+        }
+      }
+    } else if (reverse) {
+      for (t = duration - 1 / 960; t >= 0 && !stopped; t -= 1 / 480) {
+        await seekTo(video, t);
+        await visit(t);
+      }
+    } else if (times) {
       for (let i = 0; i < times.length && !stopped; i++) {
         const start = times[i], end = i + 1 < times.length ? times[i + 1] : start + (start - times[i - 1]);
         if (start >= duration) break;
