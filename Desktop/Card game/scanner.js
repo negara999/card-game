@@ -214,7 +214,7 @@ function photoFigure(name, p, label) {
 
 /* Save every photo the app made while reading the video into a folder the user picks
    (Chrome/Edge: File System Access API), next to the shown ones and an index.csv:
-     <video> photos <date>/all/f0491_1.892s_s0_9H_91.jpg   every spot crop of every frame
+     <video> photos <date>/all/f0491_1.892s_s0_9H_91.jpg   every sighting read as a card (>= SEEN_CONF)
                           /shown/05_KS_94_1.05s.jpg       the strip, in deal order
                           /also_seen/9H_90_4.13s.jpg      the 'Also seen, not counted' ones
                           /index.csv                      one row per photo in all/ */
@@ -237,27 +237,31 @@ async function savePhotos(names, photos, note, btn) {
       await w.close();
     };
     const pct = c => Math.round(c * 100);
-    const counted = new Set(names);
-    // the website's photo of this card was taken during this sighting
-    const isShown = (e, n) => { const p = photos.get(n); return p && p.frame >= e.first && p.frame <= e.last; };
+    const counted = new Set(names.map(photoKey));
+    // the website's photo of this card was taken from this sighting (or this sighting's moment)
+    const shownPhotos = names.map(n => photoOf(photos, n)).filter(Boolean);
+    const isShown = e => shownPhotos.some(p => p === e || (p.frame === e.frame && p.t === e.t && p.conf === e.conf));
     const all = await dir.getDirectoryHandle('all', { create: true });
     const rows = ['file,first_frame,last_frame,frames,photo_frame,time_s,spot,read,confidence,counted,shown_photo'];
-    const seen = [...photos.all].sort((a, b) => a.first - b.first);
+    // only sightings that look like a card: a crop the model read as nothing, or as a card
+    // under SEEN_CONF, is fingers / table / the deck's edge (its background guess, 3C 3S 5S)
+    const seen = [...photos.all].filter(e => isShown(e) || (e.name !== 'none' && e.conf >= SEEN_CONF))
+      .sort((a, b) => a.first - b.first);
     for (let i = 0; i < seen.length; i++) {
       const e = seen[i];
       const file = `f${String(e.first).padStart(4, '0')}-${String(e.last).padStart(4, '0')}_${e.t.toFixed(3)}s_${e.name}_${pct(e.conf)}.jpg`;
       await write(all, file, await e.blob);
       rows.push([file, e.first, e.last, e.last - e.first + 1, e.frame, e.t.toFixed(3), e.k, e.name, e.conf.toFixed(3),
-                 counted.has(e.name) ? 'yes' : 'no', isShown(e, e.name) ? 'yes' : 'no'].join(','));
+                 counted.has(e.name) ? 'yes' : 'no', isShown(e) ? 'yes' : 'no'].join(','));
       if (i % 50 === 0) note.textContent = ` Saving… ${i}/${seen.length}`;
     }
     const jpeg = c => new Promise(res => c.toBlob(res, 'image/jpeg', 0.9));
     const shown = await dir.getDirectoryHandle('shown', { create: true });
-    for (const [i, n] of names.entries()) {
-      const p = photos.get(n);
+    for (const [i, item] of names.entries()) {
+      const n = photoKey(item), p = photoOf(photos, item);
       if (p) await write(shown, `${String(i + 1).padStart(2, '0')}_${n}_${pct(p.conf)}_${p.t.toFixed(2)}s.jpg`, await jpeg(p.canvas));
     }
-    const others = photos.names().filter(n => !counted.has(n));
+    const others = alsoSeen(photos, counted);
     if (others.length) {
       const also = await dir.getDirectoryHandle('also_seen', { create: true });
       for (const n of others) {
@@ -274,6 +278,15 @@ async function savePhotos(names, photos, note, btn) {
   }
 }
 
+// An item is a card name, or a decoded card {card, first, last}: the photo then comes
+// from the frames that card was actually read in, not from anywhere else it was misread.
+// A read under this is the model's guess on background (fingers, table, the deck's edge
+// read as 3C/3S/5S at 0.2-0.45 in imp.mp4), not a card: such crops are not saved in /all
+// and do not appear under 'Also seen'.
+const SEEN_CONF = 0.5;
+const alsoSeen = (photos, counted) => photos.names().filter(n => !counted.has(n) && photos.get(n).conf >= SEEN_CONF);
+const photoKey = x => (typeof x === 'string' ? x : x.card);
+const photoOf = (photos, x) => (typeof x === 'string' ? photos.get(x) : photos.get(x.card, x.first, x.last));
 function showPhotos(names, photos) {
   photosEl.innerHTML = '';
   photosEl.hidden = !names.length;
@@ -291,10 +304,10 @@ function showPhotos(names, photos) {
     bar.append(btn, note);
     photosEl.appendChild(bar);
   }
-  names.forEach((name, i) => photosEl.appendChild(photoFigure(name, photos.get(name), `${i + 1}. `)));
+  names.forEach((item, i) => photosEl.appendChild(photoFigure(photoKey(item), photoOf(photos, item), `${i + 1}. `)));
   // every other card the model glimpsed, however weakly, in time order
-  const counted = new Set(names);
-  const others = photos.names().filter(n => !counted.has(n)).sort((a, b) => photos.get(a).t - photos.get(b).t);
+  const counted = new Set(names.map(photoKey));
+  const others = alsoSeen(photos, counted).sort((a, b) => photos.get(a).t - photos.get(b).t);
   if (!others.length) return;
   const head = document.createElement('div');
   head.className = 'scan-photos-head';
@@ -685,7 +698,8 @@ async function processVideo(file) {
   });
   if (job !== videoJob) return;
   decodeNow();
-  showPhotos(LocalDetect.decodeRiffle(frames).reverse(), photos);   // top-to-bottom, like the table
+  // top-to-bottom, like the table; the timed cards pick each photo from its own frames
+  showPhotos(LocalDetect.decodeRiffleTimed(frames).reverse(), photos);
 
   // The reader sees the riffle bottom-to-top; the Custom Table shows it
   // top-to-bottom, so reverse the read order.

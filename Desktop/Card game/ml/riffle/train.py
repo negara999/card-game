@@ -19,6 +19,19 @@ VENV = os.path.join(HERE, '.venv')
 OUT = os.path.join(HERE, 'out')
 
 
+def scratch_dirs():
+    """Move every temp/scratch write off C: (a full C: + its pagefile already
+    killed several training runs with MemoryError / I/O-on-closed-file). Uses a
+    folder on the same drive as this script, so a lone C: machine is unchanged."""
+    drive = os.path.splitdrive(HERE)[0]   # '' on macOS / Linux: no drive letters there
+    scratch = os.path.join(drive + os.sep, 'tmp-riffle') if drive else os.path.join(HERE, '.scratch')
+    os.makedirs(scratch, exist_ok=True)
+    os.environ['TMP'] = os.environ['TEMP'] = os.environ['TMPDIR'] = scratch
+    os.environ['TORCH_HOME'] = os.path.join(scratch, 'torch')   # hub weights
+    os.environ['HF_HOME'] = os.path.join(scratch, 'hf')         # HF cache
+    return scratch
+
+
 def bootstrap():
     """Re-run this script inside a private venv, creating it on first use."""
     if os.path.realpath(sys.prefix) == os.path.realpath(VENV):
@@ -73,24 +86,49 @@ def main():
     ap.add_argument('--epochs', type=int, default=25)
     ap.add_argument('--images', type=int, default=6500)
     ap.add_argument('--batch', type=int, default=32, help='lower this if the GPU runs out of memory')
+    ap.add_argument('--workers', type=int, default=0,
+                    help='dataset build and DataLoader workers (default: cpu_count - 2, capped at 6); '
+                         'lower this on a machine with little RAM')
+    ap.add_argument('--resume', action='store_true',
+                    help='continue the last interrupted run from its last.pt checkpoint instead of starting over')
     args = ap.parse_args()
+    scratch = scratch_dirs()           # before bootstrap: child inherits TMP/TEMP
     bootstrap()
 
     import torch
     from ultralytics import YOLO, settings
     import compose
-    settings.update({'sync': False})   # no usage telemetry
+    # keep datasets/caches off C: too (settings.yaml lives in AppData; this only
+    # redirects where ultralytics looks for/resolves datasets at runtime)
+    settings.update({'sync': False, 'datasets_dir': scratch})   # no usage telemetry
     device = 0 if torch.cuda.is_available() else 'mps' if torch.backends.mps.is_available() else 'cpu'
-    workers = max(1, (os.cpu_count() or 2) - 2)
+    workers = args.workers or max(1, (os.cpu_count() or 2) - 2)
+
+    data = os.path.join(HERE, 'dataset').replace('\\', '/')
+    os.chdir(OUT)                      # base weights download lands here
+    data_yaml = data + '/data.yaml'
+    if args.resume:
+        last = os.path.join(OUT, 'run', 'weights', 'last.pt')
+        if not os.path.exists(last):
+            print('No checkpoint to resume from:', last)
+            sys.exit(1)
+        model = YOLO(last)
+        # resume=True keeps the run's own settings (epochs etc. come from args.yaml),
+        # so --epochs is honoured only on a fresh run
+        model.train(resume=True, device=device, batch=args.batch, workers=min(6, workers))
+        exported = YOLO(str(model.trainer.best)).export(format='onnx', imgsz=640, opset=12)
+        final = os.path.join(OUT, 'cards_riffle.onnx')
+        shutil.copy(exported, final)
+        score(final)
+        print('\nSaved', final)
+        return
+
     print(f'device={device}  building {args.images} images with {workers} workers...', flush=True)
     os.makedirs(OUT, exist_ok=True)
-    data = os.path.join(HERE, 'dataset').replace('\\', '/')
     compose.build(data, args.images, workers)
-
-    os.chdir(OUT)                      # base weights download lands here
     model = YOLO('yolov8n.pt')
     # fliplr/flipud must stay 0: mirrored cards do not exist
-    model.train(data=data + '/data.yaml', epochs=args.epochs, imgsz=640, batch=args.batch, device=device,
+    model.train(data=data_yaml, epochs=args.epochs, imgsz=640, batch=args.batch, device=device,
                 workers=min(6, workers), project=OUT, name='run', exist_ok=True, patience=0, plots=False,
                 fliplr=0, flipud=0, mosaic=.2, close_mosaic=min(6, args.epochs // 2), degrees=20, translate=.1,
                 scale=.3, shear=3, hsv_h=.01, hsv_s=.4, hsv_v=.5, erasing=0)
